@@ -4,3 +4,7 @@ node_modules/
 __pycache__/
 # Distribution files
 dist/
+build/
+*.egg-info/
+.pytest_cache/
+
