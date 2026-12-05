@@ -1,0 +1,76 @@
+"""Command-line interface for the shared experimental caller."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import sys
+from . import __version__
+from .manifest import initialize, load_manifest
+from .pipeline import run
+from .exports import compare, export_counts
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Shared insertion/deletion DNA caller for fragmented amplicons (experimental).")
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    init = sub.add_parser("init", help="Create a provisional JSON manifest; never infer unknown primers/CDS/designs")
+    init.add_argument("-t", "--reference", required=True)
+    init.add_argument("-1", "--r1")
+    init.add_argument("-2", "--r2")
+    init.add_argument("--sample", default="sample")
+    init.add_argument("--candidate-insert", help="Provenance only until the complete design is verified")
+    init.add_argument("-o", "--output", required=True)
+    validate = sub.add_parser("validate", help="Validate a manifest and report unknown assay metadata")
+    validate.add_argument("manifest")
+    for command in ("audit", "call", "insertions", "deletions"):
+        p = sub.add_parser(command, help="Coverage audit" if command == "audit" else "Call all alleles using the shared core")
+        p.add_argument("manifest")
+        p.add_argument("--sample", required=True)
+        p.add_argument("-o", "--output", required=True, help="New output directory (existing directories are rejected)")
+        p.add_argument("--workers", type=int, default=1)
+        p.add_argument("--batch-size", type=int, default=1000)
+        p.add_argument("--max-pairs", type=int)
+        p.add_argument("--evidence-limit", type=int, default=10000, help="First nonreference records saved; 0 means all")
+        p.add_argument("--hash-inputs", action="store_true", help="Hash original FASTQ files in an additional I/O pass")
+    export = sub.add_parser("export-counts", help="Long count table with explicit missingness and sample relationships")
+    export.add_argument("runs", nargs="+")
+    export.add_argument("-o", "--output", required=True)
+    comp = sub.add_parser("compare", help="Descriptive input/selected frequency ratios with censoring; not fitness inference")
+    comp.add_argument("--input", required=True)
+    comp.add_argument("--selected", required=True)
+    comp.add_argument("--min-input", type=int, default=10)
+    comp.add_argument("-o", "--output", required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "init":
+            initialize(args.output, args.reference, args.r1, args.r2, args.sample, args.candidate_insert)
+            print(f"Wrote provisional manifest: {args.output}")
+        elif args.command == "validate":
+            data, ref, cfg, designs, warnings = load_manifest(args.manifest)
+            print(json.dumps({"valid": True, "reference_length": len(ref), "warnings": warnings}, indent=2))
+        elif args.command == "export-counts":
+            export_counts(args.runs, args.output)
+        elif args.command == "compare":
+            compare(args.input, args.selected, args.output, args.min_input)
+        else:
+            info = run(args.manifest, args.sample, args.output, args.workers, args.batch_size, args.max_pairs,
+                       args.evidence_limit, args.command == "audit", args.hash_inputs)
+            if args.command in ("insertions", "deletions"):
+                # Filtered views preserve complex alleles as complete rows. The
+                # all-allele table remains the authoritative nonduplicated output.
+                with open(Path(args.output) / "alleles.tsv") as source, open(Path(args.output) / f"{args.command}.tsv", "w") as dest:
+                    reader = csv.DictReader(source, delimiter="\t")
+                    writer = csv.DictWriter(dest, reader.fieldnames, delimiter="\t", lineterminator="\n")
+                    writer.writeheader()
+                    for row in reader:
+                        changes = [len(alt)-(end-start) for start, end, alt in json.loads(row["edits_json"])]
+                        if any(x > 0 if args.command == "insertions" else x < 0 for x in changes):
+                            writer.writerow(row)
+            print(json.dumps({k: info[k] for k in ("total_fragments", "outcomes", "alleles", "seconds", "warnings")}, indent=2))
+    except (ValueError, KeyError, OSError) as exc:
+        parser.exit(2, f"error: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

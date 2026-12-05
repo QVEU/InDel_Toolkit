@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "indel-toolkit"
+version = "0.1.0"
+description = "Shared DNA allele caller for fragmented amplicon libraries"
+requires-python = ">=3.11"
+dependencies = ["biopython>=1.84,<2", "numpy>=1.26,<3"]
+
+[project.scripts]
+indel-toolkit = "indel_toolkit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["indel_toolkit*"]

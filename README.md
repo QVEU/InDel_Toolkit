@@ -1,6 +1,10 @@
 # InDel Toolkit
 
-Tools for mapping known insertion sequences and simple coding deletions in sequencing reads.
+Insertion and deletion analysis in one repository.
+
+The new **shared DNA allele caller** (`python -m indel_toolkit`) is an experimental replacement for separate insertion/deletion calling in **fragmented amplicon libraries without UMIs**. It retains substitutions and complex local alleles, resolves mates before counting, and reports junction-callable pair denominators. Insert-like motifs alone do not establish insertions. Start with the [shared caller guide](docs/allele_calling.md) and its coverage pilot; synthetic tests are not experimental calibration.
+
+The existing commands remain available for reproducibility:
 
 - **Smelt** (`lib/smelt.py`) reads a SAM alignment, finds deletions of a chosen nucleotide length, and checks which codons were removed.
 - **Stickleback Illumina** (`lib/stickleback_illumina.py`) maps known insertions directly from single-end or paired-end FASTQ, including `.gz` files.
@@ -19,6 +23,7 @@ conda env create -f environment.yml
 conda activate indel-toolkit
 python lib/smelt.py --help
 python lib/stickleback_illumina.py --help
+python -m indel_toolkit --help
 python -m pytest -q
 ~~~
 
@@ -40,6 +45,8 @@ python -m pytest -q
 To update an existing Conda environment, run `conda env update -f environment.yml --prune`. For an exact record of a successful installation, save `conda list --explicit > environment-linux-64.lock.txt` (use your actual platform in the filename). Explicit exports are platform-specific; `environment.yml` is a version-bounded specification, not a lock file.
 
 ## Quick start: Stickleback insertions
+
+For new fragmented amplicon analyses, use the [shared caller example](docs/allele_calling.md#small-reproducible-example). The historical motif-based command below remains unchanged; its placed counts can include one-flank and substitution-like evidence and must not be interpreted as validated insertions without independent junction checks.
 
 The included five-pair FASTQ example needs no aligner or sequencing download:
 

@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "reference": {
+    "path": "reference.fasta",
+    "id": "synthetic_fragmented_amplicon",
+    "sequence_sha256": "d95807860af6058740a0a6adf978807705a7c0ca98661cf53f24d217296382fe",
+    "parental_verified": true
+  },
+  "architecture": "fragmented_amplicon",
+  "counting_unit": "read_pairs",
+  "target_intervals": [
+    [
+      0,
+      900
+    ]
+  ],
+  "primer_masks": [],
+  "cds": null,
+  "designs_verified": true,
+  "designs": [
+    {
+      "id": "nine_base_insertion",
+      "edits": [
+        [
+          250,
+          250,
+          "CCAGGTGGT"
+        ]
+      ]
+    },
+    {
+      "id": "six_base_deletion",
+      "edits": [
+        [
+          280,
+          286,
+          ""
+        ]
+      ]
+    },
+    {
+      "id": "unobservable_control",
+      "edits": [
+        [
+          700,
+          700,
+          "CCAGGTGGT"
+        ]
+      ]
+    }
+  ],
+  "candidate_insert_sequences": [],
+  "samples": [
+    {
+      "id": "example",
+      "r1": "R1.fastq",
+      "r2": "R2.fastq",
+      "stage": "input",
+      "biological_replicate": null,
+      "pcr_replicate": null,
+      "input_sample": null
+    }
+  ],
+  "settings": {
+    "anchor": 12,
+    "min_baseq": 25,
+    "min_read_length": 35,
+    "max_indel": 100,
+    "max_error_fraction": 0.15,
+    "gap_open": 12.0,
+    "gap_extend": 1.0,
+    "score_margin": 5.0,
+    "max_windows": 12,
+    "max_paths": 64,
+    "min_overlap": 25,
+    "max_overlap_mismatch": 0.05,
+    "max_fragment": 2000
+  }
+}
