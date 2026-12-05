@@ -1,0 +1,6 @@
+read_id	expected_pair_status
+clean	placed
+two_inserts	ambiguous
+empty	noQuery
+disagree	discordant
+no_flanks	unplaced
