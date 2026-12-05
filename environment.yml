@@ -1,0 +1,14 @@
+name: indel-toolkit
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.12
+  - biopython>=1.84,<2
+  # Legacy lib/stickleback.py dependencies:
+  - numpy>=1.26,<3
+  - pandas>=2.2,<3
+  - levenshtein>=0.25,<1
+  - pytest>=8,<10
+  - pip
