@@ -3,7 +3,10 @@
 Tools for mapping known insertion sequences and simple coding deletions in sequencing reads.
 
 - **Smelt** (`lib/smelt.py`) reads a SAM alignment, finds deletions of a chosen nucleotide length, and checks which codons were removed.
-- **Stickleback** (`lib/stickleback.py`) is the older long-read insertion mapper. For Illumina FASTQ data, use [Stickleback Illumina](https://github.com/QVEU/stickleback).
+- **Stickleback Illumina** (`lib/stickleback_illumina.py`) maps known insertions directly from single-end or paired-end FASTQ, including `.gz` files.
+- **Legacy Stickleback** (`lib/stickleback.py`) retains the older SAM-based long-read command.
+
+Use this repository for both Smelt and Stickleback Illumina; no separate Stickleback checkout is needed. See the [Stickleback guide](docs/stickleback_illumina.md) for all options, coordinates, output formats, and migration from the standalone repository.
 
 ## Install
 
@@ -15,10 +18,11 @@ cd InDel_Toolkit
 conda env create -f environment.yml
 conda activate indel-toolkit
 python lib/smelt.py --help
+python lib/stickleback_illumina.py --help
 python -m pytest -q
 ~~~
 
-The environment uses Python 3.12 and includes Biopython, the older Stickleback dependencies, and pytest. `multiprocessing` is part of Python; do not install it separately. The package that supplies `Bio` is **biopython**.
+The environment uses Python 3.12 and includes Biopython, edlib for approximate query matching, pigz for gzip decompression, the older Stickleback dependencies, and pytest. `multiprocessing` is part of Python; do not install it separately. The package that supplies `Bio` is **biopython**.
 
 On **Linux x86-64**, reproduce the validated builds with `conda create -n indel-toolkit --file conda-linux-64.lock.txt` instead of YAML environment creation. The lock includes package hashes. Use the YAML on macOS or other architectures.
 
@@ -35,7 +39,27 @@ python -m pytest -q
 
 To update an existing Conda environment, run `conda env update -f environment.yml --prune`. For an exact record of a successful installation, save `conda list --explicit > environment-linux-64.lock.txt` (use your actual platform in the filename). Explicit exports are platform-specific; `environment.yml` is a version-bounded specification, not a lock file.
 
-## Quick start: included synthetic data
+## Quick start: Stickleback insertions
+
+The included five-pair FASTQ example needs no aligner or sequencing download:
+
+~~~bash
+python lib/stickleback_illumina.py \
+  -1 examples/stickleback/R1.fastq -2 examples/stickleback/R2.fastq \
+  -q AGCGGGAGACCGGGGTCTCTGAGCG -t examples/stickleback/template.fasta \
+  -o results/stickleback/example --procs 1
+~~~
+
+Expected: **5 pairs**, one each classified as `placed`, `ambiguous`, `discordant`, `unplaced`, and `noQuery`. `results/stickleback/example_sites.csv` contains:
+
+~~~csv
+insPos_v,orientation,minD,count
+101,+,0,1
+~~~
+
+Position 101 means insertion between template bases 100 and 101. Paired reads contribute at most one count. For your data, substitute the FASTQ paths, template, and query; omit `-2` for single-end reads. Add `--circular` only for a circular template, or `--max-dist 2` to allow up to two edits within the query match. Flanks still require exact unique k-mers. See the [full Stickleback guide](docs/stickleback_illumina.md).
+
+## Quick start: Smelt deletions
 
 No sequencing download or aligner is needed for this example.
 
@@ -55,7 +79,7 @@ python lib/smelt.py examples/deletion_reads.sam 6 results/deletions_6nt.tsv \
 
 Expected result: **1 row**, with deleted codon starts `[9, 12]`.
 
-## Run on your own data
+## Smelt: run on your own data
 
 ~~~text
 python lib/smelt.py INPUT.sam DELETION_SIZE OUTPUT.tsv TEMPLATE.fasta [START END]
@@ -85,7 +109,7 @@ python lib/smelt.py test/smelt_test.sam 3 results/bundled.tsv \
 
 This produces **3 rows**. The historical `test/smelt_test.csv` records the old behavior and is retained for provenance; it is not the expected output of the corrected code.
 
-## How calls are made
+## Smelt: how calls are made
 
 1. Read one SAM record at a time and validate its CIGAR and sequence lengths.
 2. Exclude unmapped, secondary, supplementary, and other-reference records.
@@ -98,7 +122,7 @@ Repeated amino acids are represented by the **leftmost equivalent deletion withi
 
 Synonymous nucleotide substitutions are allowed because the protein sequence is unchanged. Smelt does not apply a mapping-quality threshold and is not a general-purpose variant caller.
 
-## Output and coordinates
+## Smelt: output and coordinates
 
 Output is **tab-separated, without a header**, even if the filename ends in `.csv`. The first 11 fields retain the SAM mandatory columns; optional SAM tags are not copied.
 
@@ -130,9 +154,9 @@ The terminal summary reports total records, calls, and exclusion categories. Fai
 python -m pytest -q
 ~~~
 
-The suite covers CIGAR operations, all three CDS offsets, reverse-strand SAM records, soft clipping, 3/6/9-base deletions, boundaries, malformed input, excluded alignment types, repeated-amino-acid normalization, both example datasets, and output preservation on failure. It uses synthetic fixtures and the small checked-in SAM; no external data download is needed.
+The suite covers CIGAR operations, all three CDS offsets, reverse-strand SAM records, soft clipping, 3/6/9-base deletions, boundaries, malformed input, excluded alignment types, repeated-amino-acid normalization, both example datasets, and output preservation on failure. The Stickleback tests additionally cover insertion coordinates, orientation, circular templates, ambiguous query matches, malformed input, decompression failures, paired counting, and worker equivalence. Both suites use synthetic fixtures and small checked-in data; no external data download is needed.
 
-## Speed and large files
+## Smelt: speed and large files
 
 Smelt streams SAM records and keeps only one record plus the reference in memory. It does not load the SAM into a DataFrame. Most alignments are rejected before translation, and peptide normalization uses a linear prefix/suffix comparison rather than a general string-difference algorithm.
 
@@ -155,7 +179,7 @@ python lib/stickleback.py test/stickleback_test.sam AGCGGGAGACCGGGGTCTCTGAGCG \
   lib/templates/puc19-ev71-twtainan1998_4643-bsmbi-and-bsai-free-deleted-1-annotations-1-7471.fasta
 ~~~
 
-This legacy script is not the Illumina implementation and was not changed by the Smelt fixes. The new regression suite targets Smelt.
+This legacy script is not the Illumina implementation and retains its previous behavior. For Illumina FASTQ, use `lib/stickleback_illumina.py` above. The regression suites cover Smelt and Stickleback Illumina; they do not validate the legacy long-read algorithm.
 
 ## Reference, license, and contact
 

@@ -1,4 +1,6 @@
-# Performance measurements
+# Smelt performance measurements
+
+For insertion mapping, see the separate [Stickleback performance measurements](benchmark/stickleback/PERFORMANCE.md).
 
 Measured on 2026-12-05 using the included Linux x86-64 Conda environment (Python 3.12.16). The shared host exposed 9 logical CPUs. Each setting was run three times, alternating the upstream baseline and corrected code. Process startup and file I/O are included. No profiler was active during these measurements.
 

@@ -6,6 +6,9 @@ channels:
 dependencies:
   - python=3.12
   - biopython>=1.84,<2
+  # Illumina Stickleback:
+  - python-edlib>=1.3.9,<2
+  - pigz>=2.8
   # Legacy lib/stickleback.py dependencies:
   - numpy>=1.26,<3
   - pandas>=2.2,<3

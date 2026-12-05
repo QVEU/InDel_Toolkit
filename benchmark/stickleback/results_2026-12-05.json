@@ -1,0 +1,255 @@
+{
+  "date": "2026-12-05",
+  "baseline_commit": "7d713e7bebfdf54d3b3f5d02c5df8688b0e1df02",
+  "script_sha256": "895acbae113c35b9ea5dec07169df7a09bd03ccbb3847af3b583dea29da85139",
+  "environment_lock": "conda-linux-64.lock.txt",
+  "metadata": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "logical_cpus": 9,
+    "cpu_quota": null
+  },
+  "records_or_pairs": 100000,
+  "seed": 11,
+  "runs": [
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 0,
+      "seconds": 1.474022401998809,
+      "max_rss_kib": 34624,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 0,
+      "seconds": 1.2883029370004806,
+      "max_rss_kib": 35208,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 1,
+      "seconds": 1.0237655809996795,
+      "max_rss_kib": 34364,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 1,
+      "seconds": 1.5687144200001057,
+      "max_rss_kib": 35216,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 2,
+      "seconds": 1.9435873679994984,
+      "max_rss_kib": 34432,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 2,
+      "seconds": 1.924345388000802,
+      "max_rss_kib": 35200,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 4,
+      "repeat": 0,
+      "seconds": 1.2566517580016807,
+      "max_rss_kib": 53032,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 4,
+      "repeat": 0,
+      "seconds": 1.606307256999571,
+      "max_rss_kib": 51868,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 4,
+      "repeat": 1,
+      "seconds": 1.2544776229988202,
+      "max_rss_kib": 52832,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 4,
+      "repeat": 1,
+      "seconds": 1.253125806000753,
+      "max_rss_kib": 52248,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 4,
+      "repeat": 2,
+      "seconds": 0.7059390640006313,
+      "max_rss_kib": 50172,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 4,
+      "repeat": 2,
+      "seconds": 0.8245992669999396,
+      "max_rss_kib": 51080,
+      "calls": 59581
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 2,
+      "workers": 1,
+      "repeat": 0,
+      "seconds": 1.3866461449997587,
+      "max_rss_kib": 36476,
+      "calls": 61844
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 2,
+      "workers": 1,
+      "repeat": 0,
+      "seconds": 1.6726916610004992,
+      "max_rss_kib": 36996,
+      "calls": 61755
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 2,
+      "workers": 1,
+      "repeat": 1,
+      "seconds": 1.456627652001771,
+      "max_rss_kib": 37036,
+      "calls": 61844
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 2,
+      "workers": 1,
+      "repeat": 1,
+      "seconds": 1.5574430169999687,
+      "max_rss_kib": 37004,
+      "calls": 61755
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 2,
+      "workers": 1,
+      "repeat": 2,
+      "seconds": 1.3306498269994336,
+      "max_rss_kib": 37192,
+      "calls": 61844
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 2,
+      "workers": 1,
+      "repeat": 2,
+      "seconds": 2.8825677889999497,
+      "max_rss_kib": 36932,
+      "calls": 61755
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 2,
+      "workers": 4,
+      "repeat": 0,
+      "seconds": 1.5216886560010607,
+      "max_rss_kib": 53188,
+      "calls": 61844
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 2,
+      "workers": 4,
+      "repeat": 0,
+      "seconds": 1.0445012929994846,
+      "max_rss_kib": 52724,
+      "calls": 61755
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 2,
+      "workers": 4,
+      "repeat": 1,
+      "seconds": 1.0127250400000776,
+      "max_rss_kib": 52100,
+      "calls": 61844
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 2,
+      "workers": 4,
+      "repeat": 1,
+      "seconds": 2.496497555001042,
+      "max_rss_kib": 52644,
+      "calls": 61755
+    },
+    {
+      "tool": "stickleback",
+      "version": "baseline",
+      "distance": 2,
+      "workers": 4,
+      "repeat": 2,
+      "seconds": 3.2244429330003186,
+      "max_rss_kib": 52208,
+      "calls": 61844
+    },
+    {
+      "tool": "stickleback",
+      "version": "fixed",
+      "distance": 2,
+      "workers": 4,
+      "repeat": 2,
+      "seconds": 2.370858609001516,
+      "max_rss_kib": 53480,
+      "calls": 61755
+    }
+  ]
+}
