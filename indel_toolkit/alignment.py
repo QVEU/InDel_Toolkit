@@ -22,6 +22,7 @@ class Placement:
     score: float | None = None
     ungapped_score: float | None = None
     edits: tuple = ()
+    components: tuple = ()
     ref_spans: tuple = ()
     call_spans: tuple = ()
     coordinates: list = field(default_factory=list)
@@ -31,7 +32,7 @@ class Placement:
 
     def evidence(self):
         return {k: v for k, v in vars(self).items() if k != "observations"} | {
-            "edits": [e.as_list() for e in self.edits]}
+            "edits": [e.as_list() for e in self.edits], "components": [e.as_list() for e in self.components]}
 
 
 def intervals(positions):
@@ -198,6 +199,7 @@ class Mapper:
                 reference_spans = split
         placement = Placement("allele" if raw else "reference", strand=strand, start=start or 0,
                               end=end or 0, score=float(alignment.score), edits=raw,
+                              components=raw,
                               coordinates=coords.tolist(), aligned_query=seq, aligned_phred=quals,
                               observations=obs, ref_spans=tuple(reference_spans))
         if start is None:

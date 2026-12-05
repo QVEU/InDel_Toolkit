@@ -175,6 +175,7 @@ def test_consensus_quality_and_conflict():
     base, q = consensus_base("A", 30, "A", 30)
     assert base == "A" and q > 30
     assert consensus_base("A", 35, "G", 35) == ("N", 0)
+    assert consensus_base("A", 60, "G", 25) == ("N", 0)
     assert consensus_base("A", 35, "G", 5)[0] == "A"
 
 
@@ -231,3 +232,28 @@ def test_target_overlap_does_not_authorize_event_outside_target(reference):
     mapper = Mapper(reference, Settings(), targets=[[300, 600]])
     result = mapper.map(read(reference[180:250]+"CCAGGTGGT"+reference[250:340]))
     assert result.status == "off_target"
+
+
+def test_partial_complex_allele_contradiction_is_not_hidden_by_envelope(reference):
+    # The reference mate covers the insertion but not a farther SNP. Disable
+    # overlap merging to exercise independent mate reconciliation explicitly.
+    cfg = replace(Settings(), min_overlap=1000)
+    mapper = Mapper(reference, cfg)
+    snp = "A" if reference[310] != "A" else "T"
+    a = read(reference[180:250]+"CCAGGTGGT"+reference[250:310]+snp+reference[311:370])
+    b = read(reference[190:285], reverse=True)
+    f = call_pair(mapper, a, b)
+    assert f.status == "unresolved" and f.reason == "mate_allele_conflict"
+
+
+def test_overlapping_complex_mates_phase_shared_components_once(reference):
+    mapper = Mapper(reference, replace(Settings(), min_overlap=1000))
+    mutation1 = "A" if reference[220] != "A" else "T"
+    mutation2 = "A" if reference[310] != "A" else "T"
+    a = read(reference[180:220]+mutation1+reference[221:250]+"CCAGGTGGT"+reference[250:290])
+    b = read(reference[230:250]+"CCAGGTGGT"+reference[250:310]+mutation2+reference[311:370], reverse=True)
+    f = call_pair(mapper, a, b)
+    assert f.status == "allele", f.reason
+    assert len(f.alleles) == 1
+    expected = reference[:220]+mutation1+reference[221:250]+"CCAGGTGGT"+reference[250:310]+mutation2+reference[311:]
+    assert apply_edits(reference, f.alleles[0]) == expected

@@ -8,6 +8,16 @@ def covers(spans, start, end):
     return any(a <= start and b >= end for a, b in spans)
 
 
+def edits_overlap(a, b):
+    if a.start == a.end and b.start == b.end:
+        return a.start == b.start
+    if a.start == a.end:
+        return b.start < a.start < b.end
+    if b.start == b.end:
+        return a.start < b.start < a.end
+    return max(a.start, b.start) < min(a.end, b.end)
+
+
 @dataclass
 class Fragment:
     status: str
@@ -76,16 +86,16 @@ def call_pair(mapper, a, b=None):
     for p in accepted:
         if not p.edits:
             continue
-        lo, hi = bounds(mapper.ref, p.edits)
         for q in accepted:
             if p is q:
                 continue
             # An overlapping reliable reference observation contradicts an allele.
-            if covers(q.ref_spans, lo-mapper.cfg.anchor, hi+mapper.cfg.anchor):
-                return result("unresolved", "mate_allele_conflict")
-            for e in p.edits:
-                for f in q.edits:
-                    if e != f and max(e.start, f.start) <= min(e.end, f.end):
+            for e in p.components:
+                lo, hi = bounds(mapper.ref, (e,))
+                if covers(q.ref_spans, lo-mapper.cfg.anchor, hi+mapper.cfg.anchor):
+                    return result("unresolved", "mate_allele_conflict")
+                for f in q.components:
+                    if e != f and edits_overlap(e, f):
                         return result("unresolved", "mate_allele_conflict")
         if p.edits not in allele_sets:
             allele_sets.append(p.edits)
@@ -94,7 +104,7 @@ def call_pair(mapper, a, b=None):
     if len(allele_sets) == 2 and len(accepted) == 2:
         p, q = accepted
         if min(p.end, q.end) > max(p.start, q.start):
-            joined = tuple(sorted(set(allele_sets[0]) | set(allele_sets[1])))
+            joined = tuple(sorted(set(p.components) | set(q.components)))
             if any(x.end > y.start for x, y in zip(joined, joined[1:])):
                 return result("unresolved", "overlapping_complex_alleles")
             allele_sets = [canonical_allele(mapper.ref, joined)]

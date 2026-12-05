@@ -61,7 +61,7 @@ def consensus_base(a, qa, b, qb):
         return b, qb
     if b == "N":
         return a, qa
-    if a != b and min(qa, qb) >= 25 and abs(qa-qb) < 10:
+    if a != b and min(qa, qb) >= 25:
         return "N", 0
     ea, eb = 10 ** (-min(qa, 60)/10), 10 ** (-min(qb, 60)/10)
     ea, eb = min(ea, .75), min(eb, .75)
