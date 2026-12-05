@@ -1,136 +1,223 @@
 #!/usr/bin/env python
-# coding: utf-8
-'''
-smelt.py
+"""Map simple in-frame deletions from SAM to a single coding template.
 
-Patrick T. Dolan
-Unit Chief, Quantitative Virology and Evolution Unit
-
-#usage: python smelt.py <inputfile (str)> <delSize (int)> <outputfile (str)> 
-
-Designed to map deletions of defined sizes on a template sequence (plasmid or transcript). Currently hard coded to map to EV-A71 reference coding sequence. 
-
-v0.2 version notes:
-    Long inserts created an issue with mapping, and highlight a issue specific to nanopore, that a good match for the insert may be flanked by bad sequence or adapters.
-    Fixed by limiting the flanking sequence to 25 for all hits (regardless of the size of the insert)
-
-GitHub push (8/14/24):
-- cleaned up comments and checked out some repairs suggested by reviewer.
-- Generated readmes and example data to accompany github repo. 
-
-'''
-#Imports 
-
-import pandas as pd
+Patrick T. Dolan, Quantitative Virology and Evolution Unit.
+Usage: smelt.py input.sam deletion_size output.tsv template.fasta [start end]
+start/end are a 0-based, half-open CDS interval on the forward reference strand.
+"""
+import argparse
+from collections import Counter
+import os
+from pathlib import Path
 import re
-import numpy as np
 import sys
-from Bio import Seq
-import difflib
-args=sys.argv
-print(len(args))
-if len(args)==5:
-	template= sys.argv[4]
-elif len(args)==7:
-	template= sys.argv[4]
-	start=sys.argv[5]
-	end=sys.argv[6]
-else:
-	print("USAGE: python smelt.py <inputfile.sam (str)> <Deletion Size (int)> <template.fasta (str)> [start (0-indexed)] [end]")
-	exit()
+import tempfile
 
-with open(template,'r') as fasta:
-	TEMPLATE="".join([i.strip() for i in fasta][1:])
+from Bio import SeqIO
+from Bio.Seq import Seq
 
-#Functions
-#  posParse:
-#    Function to parse the cigar list in forward or reverse orientation based on alignment. Finds 'opening' (5') position of deletion on template. 
-#
-def posParse(cigarList):
-	offset=0
-	delList=[]
-	for i in cigarList:
-		if i[-1]=="M":#if match
-			offset+=int(i[:-1])#extract length of cigar matches
-		elif i[-1]=="I":#if insertion
-			pass#no offset
-		elif i==str(delSize)+"D":
-			delList.append(offset)#if matches deletion of desired size
-			offset+=int(delSize) # change PD 
-		elif i[-1]=="D":
-			offset+=int(i[:-1])
-	return(delList)
+CIGAR = re.compile(r"([1-9][0-9]*)([MIDNSHP=X])")
+REF_OPS = frozenset("MDN=X")
+READ_OPS = frozenset("MIS=X")
 
-#Functions
-#  parselist: takes list of output of difflib function and tabulates the position by counting the insertions and deletions relative to the reference. 
 
-def parselist(difflist):
-	nlist=[]
-	n=-1
-	for i in difflist:
-		if i.startswith(" "):
-			n+=1
-		elif i.startswith("+"):
-			n=n
-		elif i.startswith("-"):
-			n+=1
-		nlist=nlist+[n]
-	return(nlist)
- #Functions
-#  alignstrings():
-#    Function to parse the cigar list in forward or reverse orientation based on alignment. Finds 'opening' (5') position of deletion on template. 
-#   
-def alignstrings(ref,query):
-	d = difflib.Differ()
-	aligned=list(d.compare(ref,query))
-	#print(aligned)
-	nlist=parselist(aligned)
-	#print(nlist)
-	hits=np.argwhere([i.startswith("-") for i in aligned])
-	#print(hits)
-	return([nlist[i[0]] for i in hits])        
+class InputError(ValueError):
+    """Invalid input, reported without a traceback by the CLI."""
 
-#MAIN
-if __name__=="__main__":
-	#Arguments
-	infile=sys.argv[1] #read infile argument
-	delSize=sys.argv[2] #size of deletions (nt)
-	outfile=sys.argv[3] #outfile (.csv)
-	
-	#read lines in input sam files
-	with open(infile, "r") as IF:
-		with open(outfile,'w') as OF:
-			#For each line in SAM
-			for line in IF:
-				#skip comments and...
-				if line[0]!="@":
-					#split SAM by tabs
-					currentL=line.strip().split("\t")
-					# Use REGEX to find all chunks of cigar string (element 5 in SAM)
-					cigar_list=re.findall("[0-9]*[MDIX]", currentL[5])
-					
-					# Adjust for 0 index
-					anchorPos=int(currentL[3])+1
-					
-					# translate reference
-					reference = Seq.translate(TEMPLATE[(anchorPos-int(currentL[3])%3):(anchorPos-int(currentL[3])%3)+(len(currentL[9])+3)])
-					
-					# translate read adjusting for reading frame
-					peptide= Seq.translate(currentL[9][2-int(currentL[3])%3::])
-					
-					# find differences between strings using alignstrings()
-					diffs= alignstrings(reference[0:len(peptide)],peptide)
-					
-					#use posParse() to 
-					deloffset=posParse(cigar_list)
-					
-					if(deloffset) and len(diffs)>0 and len(diffs)<(1+int(int(delSize)/3)):
-						#print(deloffset[0])
-						hit=str(int(currentL[3])+deloffset[0])
-						#print(diffs)
-						delPos=[d*3+int(currentL[3])-int(currentL[3])%3 if isinstance(d,int) else 0 for d in diffs]
-						currentL=currentL[:11]+[hit]+[reference]+[peptide]+[str(delPos)]+[str(delPos[0])]
-						#print(currentL)
-						OF.write("\t".join(currentL)+"\n")
-	
-	print("\nCompleted.\nOutfile ("+outfile+") written.")
+
+def parse_cigar(cigar):
+    """Parse all SAM operations, rejecting partial or malformed parses."""
+    parts = CIGAR.findall(cigar)
+    if not parts or "".join(n + op for n, op in parts) != cigar:
+        raise InputError("invalid CIGAR: " + cigar)
+    return [(int(n), op) for n, op in parts]
+
+
+def posParse(cigarList, delSize):
+    """0-based reference offsets of target deletions; all reference ops count."""
+    offset, hits = 0, []
+    for length, op in parse_cigar("".join(cigarList)):
+        if op == "D" and length == int(delSize):
+            hits.append(offset)
+        if op in REF_OPS:
+            offset += length
+    return hits
+
+
+def read_template(path):
+    records = list(SeqIO.parse(path, "fasta"))
+    if len(records) != 1 or not records[0].seq:
+        raise InputError("template FASTA must contain exactly one nonempty record")
+    record = records[0]
+    sequence = str(record.seq).upper()
+    if set(sequence) - set("ACGTN"):
+        raise InputError("template must contain only A/C/G/T/N bases")
+    return record.id, sequence
+
+
+def project_read(sequence, operations, ref_start, lo, hi):
+    """Project aligned bases into [lo, hi), tracking deletions and complex events.
+
+    SAM SEQ is already in alignment orientation, including FLAG 0x10 records.
+    """
+    r, q = ref_start, 0
+    bases, deletions = [], []
+    complex_event = False
+    for length, op in operations:
+        if op in "M=X":
+            a, b = max(r, lo), min(r + length, hi)
+            if a < b:
+                bases.append(sequence[q + a - r:q + b - r])
+        elif op == "I" and lo <= r < hi:
+            complex_event = True
+        elif op in "DN" and r < hi and r + length > lo:
+            if op == "N" or r < lo or r + length > hi:
+                complex_event = True
+            else:
+                deletions.append((r, length))
+        if op in REF_OPS:
+            r += length
+        if op in READ_OPS:
+            q += length
+    return "".join(bases), deletions, complex_event
+
+
+def peptide_deletion(reference, peptide, size):
+    """Leftmost contiguous amino-acid deletion that exactly explains the peptide.
+
+    Repeated residues are left-normalized. Additional amino-acid changes and
+    ambiguous translations are excluded rather than forced into deletion calls.
+    """
+    if len(reference) - len(peptide) != size or "X" in reference + peptide:
+        return None
+    # Matching prefix/suffix bounds avoid quadratic string copies.
+    prefix = 0
+    while prefix < len(peptide) and reference[prefix] == peptide[prefix]:
+        prefix += 1
+    suffix = len(peptide)
+    while suffix > 0 and reference[suffix - 1 + size] == peptide[suffix - 1]:
+        suffix -= 1
+    return suffix if suffix <= prefix else None
+
+
+def map_record(fields, template_name, template, size, start, end):
+    """Return (output_fields or None, accounting_status) for one SAM record."""
+    if len(fields) < 11:
+        raise InputError("SAM alignment has fewer than 11 columns")
+    try:
+        flag, pos = int(fields[1]), int(fields[3])
+    except ValueError as exc:
+        raise InputError("SAM FLAG and POS must be integers") from exc
+    if flag & (4 | 256 | 2048):
+        return None, "unmapped_or_nonprimary"
+    if fields[2] != template_name:
+        return None, "other_reference"
+    if pos < 1 or fields[9] == "*":
+        raise InputError("mapped alignment requires POS >= 1 and a SEQ")
+    operations = parse_cigar(fields[5])
+    sequence = fields[9].upper()
+    if set(sequence) - set("ACGTN"):
+        raise InputError("SAM SEQ must contain only A/C/G/T/N bases")
+    if sum(n for n, op in operations if op in READ_OPS) != len(sequence):
+        raise InputError("CIGAR query length differs from SEQ length")
+    if fields[10] != "*" and len(fields[10]) != len(sequence):
+        raise InputError("SAM SEQ and QUAL lengths differ")
+    r0 = pos - 1
+    r1 = r0 + sum(n for n, op in operations if op in REF_OPS)
+    if r1 > len(template):
+        raise InputError("alignment extends beyond the template")
+    if not any(op == "D" and n == size for n, op in operations):
+        return None, "no_simple_target_deletion"
+    # Use only full codons covered by the alignment and inside the selected CDS.
+    lo, hi = max(r0, start), min(r1, end)
+    lo += (start - lo) % 3
+    hi -= (hi - start) % 3
+    if lo >= hi:
+        return None, "outside_cds"
+    query, deletions, complex_event = project_read(sequence, operations, r0, lo, hi)
+    if complex_event or len(deletions) != 1 or deletions[0][1] != size:
+        return None, "no_simple_target_deletion"
+    if len(query) % 3:
+        return None, "peptide_not_supported"
+    reference = str(Seq(template[lo:hi]).translate())
+    peptide = str(Seq(query).translate())
+    aa = peptide_deletion(reference, peptide, size // 3)
+    if aa is None:
+        return None, "peptide_not_supported"
+    codons = [lo + 3 * i for i in range(aa, aa + size // 3)]
+    result = fields[:11] + [str(deletions[0][0] + 1), reference, peptide,
+                           str(codons), str(codons[0])]
+    return result, "called"
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("input", help="SAM aligned to the template (not BAM)")
+    parser.add_argument("deletion_size", type=int, help="nt length; a positive multiple of 3")
+    parser.add_argument("output", help="output TSV (no header; 16 columns)")
+    parser.add_argument("template", help="single-record FASTA used for alignment")
+    parser.add_argument("start", type=int, nargs="?", help="0-based first coding base")
+    parser.add_argument("end", type=int, nargs="?", help="0-based exclusive CDS end")
+    args = parser.parse_args(argv)
+    if args.deletion_size <= 0 or args.deletion_size % 3:
+        parser.error("deletion_size must be a positive multiple of 3")
+    if (args.start is None) != (args.end is None):
+        parser.error("provide both start and end, or neither")
+    return args
+
+
+def run(args):
+    name, template = read_template(args.template)
+    start, end = args.start, args.end
+    if start is None:
+        start, end = 1, len(template)
+        print("WARNING: no CDS interval supplied; using the legacy translation frame "
+              "(0-based start=1). Supply start and end for other coding sequences.", file=sys.stderr)
+    if not 0 <= start < end <= len(template):
+        raise InputError("CDS interval must satisfy 0 <= start < end <= template length")
+    output = Path(args.output)
+    if output.resolve() in (Path(args.input).resolve(), Path(args.template).resolve()):
+        raise InputError("output must differ from the SAM and template paths")
+    counts = Counter()
+    temp_path = None
+    try:
+        with open(args.input) as source:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", dir=output.parent, delete=False) as dest:
+                temp_path = dest.name
+                for line_no, line in enumerate(source, 1):
+                    if line.startswith("@"):
+                        continue
+                    fields = line.rstrip("\r\n").split("\t")
+                    try:
+                        row, status = map_record(fields, name, template, args.deletion_size, start, end)
+                    except InputError as exc:
+                        raise InputError("{} at SAM line {}".format(exc, line_no)) from exc
+                    counts["total_records"] += 1
+                    counts[status] += 1
+                    if row:
+                        dest.write("\t".join(row) + "\n")
+        os.replace(temp_path, output)
+        temp_path = None
+    finally:
+        if temp_path is not None:
+            os.unlink(temp_path)
+    print("CDS interval (0-based, end exclusive): {}:{}".format(start, end))
+    for status in ("total_records", "called", "unmapped_or_nonprimary", "other_reference",
+                   "outside_cds", "no_simple_target_deletion", "peptide_not_supported"):
+        print("{}\t{}".format(status, counts[status]))
+    print("Wrote {}".format(output))
+    return counts
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        return run(args)
+    except (InputError, OSError) as exc:
+        sys.exit("ERROR: " + str(exc))
+
+
+if __name__ == "__main__":
+    main()

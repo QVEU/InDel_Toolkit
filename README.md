@@ -1,151 +1,164 @@
-# InDel_Toolkit
+# InDel Toolkit
 
-## Overview
+Tools for mapping known insertion sequences and simple coding deletions in sequencing reads.
 
-Useful scripts for dealing with sequencing data from insertional and deletional mutational scanning experiments. 
+- **Smelt** (`lib/smelt.py`) reads a SAM alignment, finds deletions of a chosen nucleotide length, and checks which codons were removed.
+- **Stickleback** (`lib/stickleback.py`) is the older long-read insertion mapper. For Illumina FASTQ data, use [Stickleback Illumina](https://github.com/QVEU/stickleback).
 
-## Features
+## Install
 
-- stickleback: A python script for mapping long-reads sequencing data with engineered insertion sequences.
-- smelt: A python script for parsing and counting insertions and deletions of defined size in sam files. 
+Use Linux or macOS with [Conda/Miniforge](https://github.com/conda-forge/miniforge). Run commands below from the repository directory.
 
-![InDels!](Computational_Explanation.png)
+~~~bash
+git clone https://github.com/QVEU/InDel_Toolkit.git
+cd InDel_Toolkit
+conda env create -f environment.yml
+conda activate indel-toolkit
+python lib/smelt.py --help
+python -m pytest -q
+~~~
 
-## Installation
+The environment uses Python 3.12 and includes Biopython, the older Stickleback dependencies, and pytest. `multiprocessing` is part of Python; do not install it separately. The package that supplies `Bio` is **biopython**.
 
-### Prerequisites
+On **Linux x86-64**, reproduce the validated builds with `conda create -n indel-toolkit --file conda-linux-64.lock.txt` instead of YAML environment creation. The lock includes package hashes. Use the YAML on macOS or other architectures.
 
-- Python 3.0+
+With Mamba or Micromamba, replace environment creation with `mamba env create -f environment.yml` or `micromamba create -f environment.yml`, then activate `indel-toolkit` with that manager.
 
-- And python packages, via *pip*:
-  
-```bash
-pip install numpy
-pip install pandas
-pip install multiprocessing
-pip install Bio
-pip install Levenshtein
-```
+If Conda is unavailable, use Python 3.12 and a virtual environment:
 
-Module Versions Tested: 
-- numpy: '1.26.4' * Note: this was developed and run prior to release of numpy 2.+, however no conflicts are expected. Please notify us of any usage issues. 
-- pandas: '2.2.2'
-- multiprocessing: '2.6.2.1'
-- Bio: '1.7.1'
-- levenshtein: '0.25.1'
+~~~bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pytest -q
+~~~
 
-To install these tested module versions, via *pip*:
-  
-```bash
-pip install numpy==1.26.4
-pip install pandas==2.2.2
-pip install multiprocessing==2.6.2.1
-pip install Bio==1.7.1
-pip install Levenshtein==0.25.1
-```
+To update an existing Conda environment, run `conda env update -f environment.yml --prune`. For an exact record of a successful installation, save `conda list --explicit > environment-linux-64.lock.txt` (use your actual platform in the filename). Explicit exports are platform-specific; `environment.yml` is a version-bounded specification, not a lock file.
 
+## Quick start: included synthetic data
 
-### Installing
+No sequencing download or aligner is needed for this example.
 
-1. Clone the repository:
-    ```bash
-    git clone https://github.com/QVEU/InDel_Toolkit.git
-    ```
-2. Navigate to the project directory:
-    ```bash
-    cd InDel_Toolkit
-    ```
-    
-## Command-Line Usage
+~~~bash
+python lib/smelt.py examples/deletion_reads.sam 3 results/deletions_3nt.tsv \
+  examples/short_cds.fasta 0 39
+~~~
 
-### *stickleback* Example
+The reference is a 39-base coding sequence. The five SAM records include two primary reads with a 3-base deletion, one with a 6-base deletion, one secondary alignment, and one undeleted read.
 
-*stickleback* was design to map long-read sequencing libraries from nanopore or pacbio containing engineered libraries containing any defined insertion introduced via the [SPINE](https://academic.oup.com/nar/article/48/2/e11/5634037) pipeline.
+Expected result: **2 output rows**, both with raw deletion position **10** (1-based) and normalized codon start **9** (0-based). The secondary alignment is excluded. To select the 6-base deletion instead:
 
-```bash
-python stickleback.py <pathto/input.sam (str)> <query sequence (str)> </path/to/templateFasta (str)> [Min Read Length (int)] [Max Read Length (int)]
+~~~bash
+python lib/smelt.py examples/deletion_reads.sam 6 results/deletions_6nt.tsv \
+  examples/short_cds.fasta 0 39
+~~~
 
-# <> = req'd argument, []= optional argument
+Expected result: **1 row**, with deleted codon starts `[9, 12]`.
 
-```
+## Run on your own data
 
-To identify reads with insertions from an example SAM:
+~~~text
+python lib/smelt.py INPUT.sam DELETION_SIZE OUTPUT.tsv TEMPLATE.fasta [START END]
+~~~
 
-```bash
-> cd InDel_Toolkit/
-> python lib/stickleback.py test/stickleback_test.sam agcgggagaccggggtctctgagcg lib/templates/puc19-ev71-twtainan1998_4643-bsmbi-and-bsai-free-deleted-1-annotations-1-7471.fasta 
+~~~bash
+# Example: a forward-strand CDS starts at reference base 101 and ends at base 1000.
+# Both numbers here are hypothetical; substitute your annotated CDS coordinates.
+python lib/smelt.py sample.sam 3 results/sample.tsv template.fasta 100 1000
+~~~
 
+- Align reads to the same reference FASTA before running Smelt. Input is **SAM**, not BAM; an existing BAM can be converted with `samtools view -h sample.bam > sample.sam` if samtools is installed separately.
+- The FASTA must contain one nonempty record; its identifier must match SAM `RNAME`.
+- `DELETION_SIZE` is a positive multiple of three, in nucleotides: 3 removes one codon, 6 removes two, and so on.
+- `START` is the **0-based first coding base**. `END` is the **exclusive end**. Thus a 1-based inclusive annotated CDS `101..1000` becomes `100 1000`. Supply both or neither.
+- The CDS is on the reference's forward strand and must be continuous. To analyze a reverse-strand gene, orient the reference accordingly and realign the reads.
+- Codons are anchored at `START`; incomplete codons at alignment or CDS boundaries are excluded.
+- If `START END` are omitted, a warning explains that the legacy translation frame is used: `START=1`, `END=template length`. This is a compatibility default, **not an inferred gene annotation**.
 
-----------------=============-----------------
---==--==--==--==   ><```º>   ==--==--==--==--=
-==--==--==--==-- stickleback --==--==--==--==-
-----------------=============-----------------
+For the historical bundled data and its legacy frame:
 
+~~~bash
+python lib/smelt.py test/smelt_test.sam 3 results/bundled.tsv \
+  lib/templates/puc19-ev71-twtainan1998_4643-bsmbi-and-bsai-free-deleted-1-annotations-1-7471.fasta \
+  1 7471
+~~~
 
-Query Length: 25
-Template Length: 7471
-Template-Query Distance: 9
-Mapping Reads of Size 25 to 7471 with a cutoff of 7
+This produces **3 rows**. The historical `test/smelt_test.csv` records the old behavior and is retained for provenance; it is not the expected output of the corrected code.
 
-Loading SAM: test/stickleback_test.sam
-Total Candidate Reads: 250
+## How calls are made
 
-Outfile: test/stickleback_test_stickleback.csv
+1. Read one SAM record at a time and validate its CIGAR and sequence lengths.
+2. Exclude unmapped, secondary, supplementary, and other-reference records.
+3. Ignore records without a deletion of the requested size before projecting or translating sequence.
+4. Walk the CIGAR with separate reference and read coordinates, including `M = X I D N S H P`.
+5. Restrict the comparison to complete codons inside the requested CDS.
+6. Accept a single deletion of the requested size only if the translated read is explained by removing consecutive amino acids from the translated reference window.
 
-1. Computing minimum distance hit position for 247 reads.
-Query: AGCGGGAGACCGGGGTCTCTGAGCG
-2. Mapping minimum distance site on template sequence...
-done.
+Repeated amino acids are represented by the **leftmost equivalent deletion within the covered window**. This is protein-level normalization; its coordinate can differ from the raw CIGAR deletion. Additional amino-acid changes, ambiguous translations (`X`), mixed insertions/deletions, multiple deletions, and reference skips (`N`) overlapping the coding window are excluded from simple deletion calls. Their records are accounted for in the terminal summary.
 
-Mapped hits in 36 reads.
-Done in 0.03501284917195638 minutes.
-Wrote test/stickleback_test_stickleback.csv.
+Synonymous nucleotide substitutions are allowed because the protein sequence is unchanged. Smelt does not apply a mapping-quality threshold and is not a general-purpose variant caller.
 
-```
+## Output and coordinates
 
-### *smelt* Example
+Output is **tab-separated, without a header**, even if the filename ends in `.csv`. The first 11 fields retain the SAM mandatory columns; optional SAM tags are not copied.
 
-*smelt* compliments Stickleback, and is used to tabulate *deletions* across coding sequences. It takes an SAM file (from Illumina Sequencing, or other high-accuracy NGS methods), reads the [cigar strings](https://jef.works/blog/2017/03/28/CIGAR-strings-for-dummies/), and identifies reads with deletions of a given size relative to the reference. It identifies these deletions on the translated sequence relative to a translated nucelotide reference to resolve ambiguities, and is therefore specifically designed for engineered libraries where specific codons are deleted. 
+| Column | Meaning | Coordinate convention |
+|---|---|---|
+| 1–11 | Original SAM mandatory fields | SAM conventions |
+| 12 | Start of the raw CIGAR deletion | 1-based reference position |
+| 13 | Translated reference window | Complete codons only |
+| 14 | Translated read window | Complete codons only |
+| 15 | Normalized deleted codon starts, e.g. `[9, 12]` | 0-based reference positions |
+| 16 | First normalized deleted codon start | 0-based reference position |
 
-```bash
-python smelt.py <input_file.sam (str)> <Deletion Size (int)> <output.csv (str)>
+**Counting unit: one accepted primary SAM alignment.** Two mates supporting the same deletion can produce two rows; these are not deduplicated molecule counts.
 
-# <> = req'd argument
+The terminal summary reports total records, calls, and exclusion categories. Failed runs do not replace an existing output with a partial result.
 
-```
+### Changes from the older Smelt
 
-To identify reads with 3 bp deletions from an example SAM:
+- `=`, `X`, and `N` now advance the reference cursor correctly.
+- `START END` are used to set the frame and region; they were previously ignored.
+- Normalized codon positions now use consistent 0-based reference coordinates. For the bundled sample, old values `2781` and `2988` become `2782` and `2989`.
+- Peptide comparison uses the complete covered codon window. An ambiguous terminal codon previously overlooked by the old comparison now excludes one bundled record: **4 old rows become 3**.
+- Nonprimary alignments are excluded, and unsupported complex peptide changes are not coerced into a simple deletion.
+- The 16-column layout remains, but downstream analyses should be rerun when adopting the corrected coordinates and filters.
 
-```bash
-cd InDel_Toolkit/lib/
-python smelt.py ../test/smelt_test.sam 3 ../test/smelt_test.csv
-```
+## Tests
 
-### Referencing
-Please cite: Bakhache, W., Orr, W., McCormick, L. & Dolan, P., Uncovering Structural Plasticity of Enterovirus A through Deep Insertional and Deletional Scanning. Research Square (Preprint) (2024).
+~~~bash
+python -m pytest -q
+~~~
 
-### Contributing
+The suite covers CIGAR operations, all three CDS offsets, reverse-strand SAM records, soft clipping, 3/6/9-base deletions, boundaries, malformed input, excluded alignment types, repeated-amino-acid normalization, both example datasets, and output preservation on failure. It uses synthetic fixtures and the small checked-in SAM; no external data download is needed.
 
-Steps to contribute: 
+## Speed and large files
 
-- Fork the repository.
-- Create a new branch (git checkout -b feature-branch).
-- Commit your changes (git commit -am 'Add new feature').
-- Push to the branch (git push origin feature-branch).
-- Open a pull request.
+Smelt streams SAM records and keeps only one record plus the reference in memory. It does not load the SAM into a DataFrame. Most alignments are rejected before translation, and peptide normalization uses a linear prefix/suffix comparison rather than a general string-difference algorithm.
 
-### License
+Generate a reproducible 100,000-record benchmark with 5% target deletions:
 
-This project is licensed under the MIT License - see the LICENSE.md file for details.
+~~~bash
+python benchmark/generate_reads.py --out results/benchmark --reads 100000 --seed 11
+python lib/smelt.py results/benchmark/reads.sam 3 results/benchmark/calls.tsv \
+  results/benchmark/template.fasta 1 5000
+~~~
 
-### Contact
+Expected: **5,000 calls**. On Linux, prefix the mapping command with `/usr/bin/time -v` for wall time and peak resident memory. See [PERFORMANCE.md](PERFORMANCE.md) for measured comparisons and their limits.
 
-Email: Patrick.Dolan@nih.gov
+## Older long-read Stickleback
 
-Twitter: @drptdolan
+The original long-read script and sample remain available:
 
-GitHub Issues: Submit an issue
+~~~bash
+python lib/stickleback.py test/stickleback_test.sam AGCGGGAGACCGGGGTCTCTGAGCG \
+  lib/templates/puc19-ev71-twtainan1998_4643-bsmbi-and-bsai-free-deleted-1-annotations-1-7471.fasta
+~~~
 
-### Acknowledgements
+This legacy script is not the Illumina implementation and was not changed by the Smelt fixes. The new regression suite targets Smelt.
 
-The authors are thankful for [minimap2](https://github.com/lh3/minimap2).
+## Reference, license, and contact
+
+Bakhache, W., Orr, W., McCormick, L. & Dolan, P. *Uncovering Structural Plasticity of Enterovirus A through Deep Insertional and Deletional Scanning.* Research Square (2024 preprint).
+
+[MIT license](LICENSE). Report problems through [GitHub issues](https://github.com/QVEU/InDel_Toolkit/issues). Contact: Patrick.Dolan@nih.gov.

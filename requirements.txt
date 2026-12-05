@@ -1,0 +1,5 @@
+biopython>=1.84,<2
+numpy>=1.26,<3
+pandas>=2.2,<3
+Levenshtein>=0.25,<1
+pytest>=8,<10

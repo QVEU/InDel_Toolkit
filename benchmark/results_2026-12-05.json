@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-05",
+  "baseline_commit": "af12833cfc3644979bdbd20434a078dcc76d0bd0",
+  "script_sha256": "1e0f47389dfefd97a76af6484b6d273979c2dcac6b68c26151ea2a921c516ef4",
+  "environment_lock": "conda-linux-64.lock.txt",
+  "metadata": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "logical_cpus": 9,
+    "cpu_quota": null
+  },
+  "records_or_pairs": 100000,
+  "seed": 11,
+  "runs": [
+    {
+      "tool": "smelt",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 0,
+      "seconds": 12.743790219999937,
+      "max_rss_kib": 72140,
+      "calls": 5000
+    },
+    {
+      "tool": "smelt",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 0,
+      "seconds": 1.0461112430002686,
+      "max_rss_kib": 42696,
+      "calls": 5000
+    },
+    {
+      "tool": "smelt",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 1,
+      "seconds": 12.67639701600092,
+      "max_rss_kib": 71784,
+      "calls": 5000
+    },
+    {
+      "tool": "smelt",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 1,
+      "seconds": 1.1343412799997168,
+      "max_rss_kib": 42764,
+      "calls": 5000
+    },
+    {
+      "tool": "smelt",
+      "version": "baseline",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 2,
+      "seconds": 13.116217660000984,
+      "max_rss_kib": 72064,
+      "calls": 5000
+    },
+    {
+      "tool": "smelt",
+      "version": "fixed",
+      "distance": 0,
+      "workers": 1,
+      "repeat": 2,
+      "seconds": 1.0450976230004017,
+      "max_rss_kib": 42716,
+      "calls": 5000
+    }
+  ]
+}
