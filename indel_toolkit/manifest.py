@@ -1,4 +1,4 @@
-"""Checked JSON assay contract. Paths are relative to the manifest."""
+"""Build run settings from direct inputs or an optional JSON configuration."""
 from dataclasses import asdict, dataclass, fields
 import hashlib
 import json
@@ -34,10 +34,10 @@ def reference_data(path):
     return records[0].id, seq, hashlib.sha256(seq.encode()).hexdigest()
 
 
-def initialize(path, reference, r1=None, r2=None, sample="sample", query=None):
+def configuration(reference, r1=None, r2=None, sample="sample", query=None):
     refpath = Path(reference).resolve()
     rid, ref, digest = reference_data(refpath)
-    data = {"schema_version": 1, "reference": {"path": str(refpath), "id": rid,
+    return {"schema_version": 1, "reference": {"path": str(refpath), "id": rid,
             "sequence_sha256": digest, "parental_verified": False},
             "architecture": "fragmented_amplicon", "counting_unit": "read_pairs",
             "target_intervals": [], "primer_masks": [], "cds": None,
@@ -48,30 +48,53 @@ def initialize(path, reference, r1=None, r2=None, sample="sample", query=None):
                          "stage": "unknown", "biological_replicate": None,
                          "pcr_replicate": None, "input_sample": None}],
             "settings": asdict(Settings())}
+
+
+def initialize(path, reference, r1=None, r2=None, sample="sample", query=None):
+    data = configuration(reference, r1, r2, sample, query)
     with open(path, "x") as out:
         json.dump(data, out, indent=2)
         out.write("\n")
 
 
-def load_manifest(path):
+def load_manifest(path, settings_overrides=None):
     path = Path(path).resolve()
     with path.open() as handle:
         data = json.load(handle)
+    return validate_configuration(data, path.parent, settings_overrides)
+
+
+def direct_inputs(reference, r1, r2=None, sample=None, settings_overrides=None):
+    if not reference or not r1:
+        raise ValueError("Supply -1/--r1 and -t/--reference, or a configuration file")
+    if sample is None:
+        sample = Path(r1).name
+        for suffix in (".fastq.gz", ".fq.gz", ".fastq", ".fq"):
+            if sample.endswith(suffix):
+                sample = sample[:-len(suffix)]
+                break
+    data = configuration(reference, r1, r2, sample)
+    data["analysis_mode"] = "reference_discovery"
+    return validate_configuration(data, Path.cwd(), settings_overrides)
+
+
+def validate_configuration(data, base_dir, settings_overrides=None):
     if data.get("schema_version") != 1:
         raise ValueError("Unsupported manifest schema_version")
     if data.get("architecture") != "fragmented_amplicon":
         raise ValueError("This release supports fragmented_amplicon architecture")
     if data.get("counting_unit") != "read_pairs":
         raise ValueError("This no-UMI caller counts read_pairs")
-    refpath = (path.parent / data["reference"]["path"]).resolve()
+    refpath = (base_dir / data["reference"]["path"]).resolve()
     rid, ref, digest = reference_data(refpath)
     if (rid, digest) != (data["reference"]["id"], data["reference"]["sequence_sha256"]):
         raise ValueError("Reference ID or sequence SHA256 differs from manifest")
-    opts = data.get("settings", {})
+    opts = {**data.get("settings", {}), **(settings_overrides or {})}
     unknown = opts.keys() - {x.name for x in fields(Settings)}
     if unknown:
         raise ValueError(f"Unknown caller settings: {sorted(unknown)}")
     config = Settings(**opts)
+    data["settings"] = asdict(config)
     for field in ("anchor", "min_baseq", "min_read_length", "max_indel", "max_windows", "max_paths", "min_overlap", "max_fragment"):
         value = getattr(config, field)
         if type(value) is not int or value < 1:
@@ -122,7 +145,7 @@ def load_manifest(path):
     for sample in samples:
         for key in ("r1", "r2"):
             if sample.get(key):
-                sample[key] = str((path.parent / sample[key]).resolve())
+                sample[key] = str((base_dir / sample[key]).resolve())
     warnings = []
     if not data["reference"].get("parental_verified"):
         warnings.append("Parental construct sequence is unverified")
@@ -137,4 +160,9 @@ def load_manifest(path):
     for seq in data.get("candidate_insert_sequences", []):
         if not seq or set(seq) - set("ACGT"):
             raise ValueError("Candidate insert sequences must contain ACGT only")
+    if data.get("analysis_mode") == "reference_discovery":
+        # Missing designs/CDS/target annotations are normal for discovery against
+        # a user-supplied reference. The supplied sequence still gets hashed and
+        # all input/settings validation above applies.
+        warnings = []
     return data, ref, config, designs, warnings

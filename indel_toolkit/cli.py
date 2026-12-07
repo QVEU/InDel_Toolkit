@@ -25,14 +25,20 @@ def main(argv=None):
     validate.add_argument("manifest")
     for command in ("audit", "call", "insertions", "deletions"):
         p = sub.add_parser(command, help="Coverage audit" if command == "audit" else "Call all alleles using the shared core")
-        p.add_argument("manifest")
-        p.add_argument("--sample", required=True)
+        p.add_argument("manifest", nargs="?", help="Optional JSON configuration, instead of -1/-2/-t")
+        p.add_argument("-1", "--r1", help="R1 FASTQ, optionally gzip compressed")
+        p.add_argument("-2", "--r2", help="R2 FASTQ; omit for single-end reads")
+        p.add_argument("-t", "--reference", help="Reference FASTA")
+        p.add_argument("--sample", help="Optional label; defaults to the R1 filename or the only configured sample")
         p.add_argument("-o", "--output", required=True, help="New output directory (existing directories are rejected)")
         p.add_argument("--workers", type=int, default=1)
         p.add_argument("--batch-size", type=int, default=1000)
         p.add_argument("--max-pairs", type=int)
         p.add_argument("--evidence-limit", type=int, default=10000, help="First nonreference records saved; 0 means all")
         p.add_argument("--hash-inputs", action="store_true", help="Hash original FASTQ files in an additional I/O pass")
+        p.add_argument("--min-baseq", type=int, help="Minimum base quality (default: 25; overrides configuration)")
+        p.add_argument("--anchor", type=int, help="Required flanking bases per side (default: 12; overrides configuration)")
+        p.add_argument("--max-indel", type=int, help="Maximum indel length (default: 100; overrides configuration)")
     export = sub.add_parser("export-counts", help="Long count table with explicit missingness and sample relationships")
     export.add_argument("runs", nargs="+")
     export.add_argument("-o", "--output", required=True)
@@ -54,8 +60,10 @@ def main(argv=None):
         elif args.command == "compare":
             compare(args.input, args.selected, args.output, args.min_input)
         else:
+            overrides = {key: getattr(args, key) for key in ("min_baseq", "anchor", "max_indel") if getattr(args, key) is not None}
             info = run(args.manifest, args.sample, args.output, args.workers, args.batch_size, args.max_pairs,
-                       args.evidence_limit, args.command == "audit", args.hash_inputs)
+                       args.evidence_limit, args.command == "audit", args.hash_inputs,
+                       reference_path=args.reference, r1=args.r1, r2=args.r2, settings_overrides=overrides)
             if args.command in ("insertions", "deletions"):
                 # Filtered views preserve complex alleles as complete rows. The
                 # all-allele table remains the authoritative nonduplicated output.

@@ -4,57 +4,70 @@ This is the first conservative implementation of the Toolkit redesign for **frag
 
 The caller is **experimental**. Its defaults are explicit ranking/filtering settings, not calibrated confidence probabilities. The bundled tests and synthetic benchmark establish specific software behaviors. The actual NS5 FASTQs, parental construct sequence, primer intervals, and matched experimental controls have not been validated by this implementation.
 
-## Small reproducible example
+## Call indels from FASTQ and a reference
 
-Use the existing Toolkit Conda environment or `pip install -r requirements.txt`. Run from the checkout:
+A JSON input file is optional. Supply the FASTQs, reference, and a new output directory directly:
 
 ```bash
-python -m indel_toolkit validate examples/alleles/assay.json
-python -m indel_toolkit call examples/alleles/assay.json \
-  --sample example -o results/shared-example --workers 2
+python -m indel_toolkit call \
+  -1 examples/alleles/R1.fastq -2 examples/alleles/R2.fastq \
+  -t examples/alleles/reference.fasta \
+  -o results/shared-example --workers 2
 ```
 
-Expected: four fragments, one reference fragment and three allele fragments (one insertion, one deletion, one substitution). The designed but uncovered locus has zero informative depth and `NA` frequency. The sample includes no adapter/primer sequence. An output directory must be new; failed jobs retain `complete: false` in `run.json`.
+This processes all reads and calls both insertions and deletions. The complete `alleles.tsv` also retains substitutions and combined changes. Use `insertions` or `deletions` instead of `call` for the corresponding filtered table. Use `audit` for coverage/QC without allele-frequency tables. Omit `-2` for single-end data.
 
-Optionally install the console entry point with `python -m pip install --no-deps -e .`; `indel-toolkit` then replaces `python -m indel_toolkit`. Python 3.11+ is required; the existing environment pins Python 3.12. No new runtime dependency is needed beyond the Toolkit environment. CI also checks the minimum supported Biopython 1.84.
+No `init`, `validate`, sample label, query motif, target annotation, or designed-variant catalog is needed for this workflow. Input and setting checks run automatically. The sample label defaults to the R1 filename without its FASTQ extension; `--sample` can override it. Reference identity, input paths and effective settings are recorded automatically in `run.json` alongside the results. An existing output directory is rejected.
 
-## Your NS5 pilot
+The example has four fragments: one reference fragment and three allele fragments (an insertion, a deletion, and a substitution). Its JSON example additionally declares an uncovered allele for demonstrating missingness, so that optional configuration produces one extra, unobservable catalog row.
 
-Fragmentation is known; the target range, primers, complete intended edits, and verified parental sequence remain unknown. Initialize a **provisional** manifest using the whole supplied reference. The candidate insert sequence is recorded as a hypothesis, not imposed as the truth or used as a motif-only detection gate.
+Use the existing Toolkit Conda environment or `pip install -r requirements.txt`. Run from the checkout. Optionally install the console entry point with `python -m pip install --no-deps -e .`; `indel-toolkit` then replaces `python -m indel_toolkit`. Python 3.11+ is required; the existing environment uses Python 3.12.
+
+`--min-baseq`, `--anchor`, and `--max-indel` change the minimum base quality, required flanking sequence, and maximum indel length. Defaults are 25, 12, and 100 respectively. These options also override an optional configuration file and are saved in the effective settings. Other advanced settings remain available through that file.
+
+## Your NS5 run
+
+Run from the updated Toolkit checkout with the environment activated:
 
 ```bash
 FASTQ_DIR=/data/lvd_qve/Sequencing_Data/QVEU_Seq_0213_DENV2_NS5FL_DMS_3cell_20260830_mcyl/260828_VH01023_103_AAF2H57HV/Analysis/1/Data/fastq
+REFERENCE=/data/lvd_qve/QVEU_Code/sequencing/template_fastas/DENV2_16681_cdc_ref.fasta
 
-python -m indel_toolkit init \
-  -t /data/lvd_qve/QVEU_Code/sequencing/template_fastas/DENV2_16681_cdc_ref.fasta \
+python -m indel_toolkit call \
   -1 "$FASTQ_DIR/1_C636_repA_S1_R1_001.fastq.gz" \
   -2 "$FASTQ_DIR/1_C636_repA_S1_R2_001.fastq.gz" \
-  --sample 1_c636_repA --candidate-insert CCAGGTGGT -o ns5.json
-
-python -m indel_toolkit validate ns5.json
-python -m indel_toolkit audit ns5.json --sample 1_c636_repA \
-  -o out/1_c636_repA_audit --max-pairs 100000 --workers 4
-python -m indel_toolkit call ns5.json --sample 1_c636_repA \
-  -o out/1_c636_repA_pilot --max-pairs 100000 --workers 4
+  -t "$REFERENCE" \
+  -o out/1_c636_repA_indels --workers 4
 ```
 
-`audit` runs the same read/placement checks and writes coverage/QC/evidence, without producing allele-frequency tables. A prefix pilot is **not random sampling** and cannot establish rare-variant frequencies. Use it to check configuration, coverage, execution time, disk use, and evidence. Run the complete FASTQs for final counting after reviewing the pilot. The original six-minute Stickleback runtime is not a runtime estimate for this caller.
+This searches for sequence changes relative to the entire supplied reference. It does not need the exact NS5 interval or an insertion motif. Calls are relative to that reference; primer masking or protein annotation requires the corresponding optional information.
 
-Activate the Toolkit environment before submission. For Slurm, five allocated CPUs support four workers and one streaming/SQLite coordinator:
+For Slurm, activate the environment and submit from the Toolkit checkout using the same input flags:
 
 ```bash
-export INDEL_TOOLKIT_DIR=/absolute/path/to/Toolkit
-sbatch "$INDEL_TOOLKIT_DIR/scripts/alleles.sbatch" \
-  /absolute/path/to/ns5.json 1_c636_repA /absolute/path/to/out/pilot
-
-# Full call after the pilot; choose a new output directory.
-MAX_PAIRS=0 sbatch "$INDEL_TOOLKIT_DIR/scripts/alleles.sbatch" \
-  /absolute/path/to/ns5.json 1_c636_repA /absolute/path/to/out/full
+sbatch --cpus-per-task=5 scripts/alleles.sbatch \
+  -1 "$FASTQ_DIR/1_C636_repA_S1_R1_001.fastq.gz" \
+  -2 "$FASTQ_DIR/1_C636_repA_S1_R2_001.fastq.gz" \
+  -t "$REFERENCE" \
+  -o "$PWD/out/1_c636_repA_indels"
 ```
 
-The script defaults to a 100,000-pair pilot, 8 GB RAM, and a 24-hour limit. These are starting allocations, not measured requirements for your full dataset. `MODE=audit`, `MODE=insertions`, or `MODE=deletions` selects a view/workflow. BLAS/OpenMP threads are limited to one per process. SQLite statistics and evidence can consume substantial disk space on diverse large libraries; use a suitable output filesystem.
+This requests five CPUs and runs four workers plus the coordinator. The direct Slurm command processes **all pairs by default**, matching the Python command. Add `--max-pairs 100000` for a prefix pilot. `MODE=insertions`, `MODE=deletions`, or `MODE=audit` selects another command. The script retains the older `MANIFEST SAMPLE OUTPUT` argument form, including its 100,000-pair default; `MAX_PAIRS=0` still selects all pairs for that older form.
 
-## Manifest contract
+The script's 8 GB memory and 24-hour time limits are starting allocations, not measured full-library requirements. The new caller's runtime is not established by the older Stickleback timing. A prefix pilot measures execution and allows inspection but is not random sampling for frequency estimates.
+
+## Optional configuration
+
+A JSON configuration is useful for reusing advanced settings, primer masks, a CDS annotation, a design catalog, or relationships between samples. It is not required for reference-based indel discovery. Existing commands continue to work:
+
+```bash
+python -m indel_toolkit call examples/alleles/assay.json \
+  --sample example -o results/configured-example --workers 2
+```
+
+`--sample` can be omitted for a configuration containing only one sample. Use either a configuration file or direct `-1/-2/-t` inputs; mixing them is rejected. The optional `init` command writes a configuration and `validate` checks one independently, but neither is part of the direct-input workflow. In configurations, `candidate_insert_sequences` records hypotheses only and does not filter insertion calls.
+
+### Configuration fields
 
 The JSON manifest is versioned (`schema_version: 1`); relative file paths resolve against the manifest directory. All reference intervals are **zero-based, half-open**, independent of CDS strand. The reference SHA256 hashes its uppercase nucleotide sequence, excluding FASTA headers/whitespace. The identifier is checked separately.
 

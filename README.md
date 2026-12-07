@@ -2,7 +2,7 @@
 
 Insertion and deletion analysis in one repository.
 
-The new **shared DNA allele caller** (`python -m indel_toolkit`) is an experimental replacement for separate insertion/deletion calling in **fragmented amplicon libraries without UMIs**. It retains substitutions and complex local alleles, resolves mates before counting, and reports junction-callable pair denominators. Insert-like motifs alone do not establish insertions. Start with the [shared caller guide](docs/allele_calling.md) and its coverage pilot; synthetic tests are not experimental calibration.
+The new **shared DNA allele caller** (`python -m indel_toolkit`) is an experimental replacement for separate insertion/deletion calling in **fragmented amplicon libraries without UMIs**. It retains substitutions and complex local alleles, resolves mates before counting, and reports junction-callable pair denominators. Insert-like motifs alone do not establish insertions. Supply FASTQs and a reference directly; a JSON configuration is optional. See the [shared caller guide](docs/allele_calling.md) for commands and validation limits.
 
 The existing commands remain available for reproducibility:
 
@@ -44,9 +44,20 @@ python -m pytest -q
 
 To update an existing Conda environment, run `conda env update -f environment.yml --prune`. For an exact record of a successful installation, save `conda list --explicit > environment-linux-64.lock.txt` (use your actual platform in the filename). Explicit exports are platform-specific; `environment.yml` is a version-bounded specification, not a lock file.
 
+## Quick start: insertions and deletions
+
+```bash
+python -m indel_toolkit call \
+  -1 examples/alleles/R1.fastq -2 examples/alleles/R2.fastq \
+  -t examples/alleles/reference.fasta \
+  -o results/indels --workers 4
+```
+
+This runs all pairs and writes `results/indels/alleles.tsv`, including insertions, deletions, substitutions, and combined changes. No `init` or `validate` step is needed; settings are recorded automatically with the results. Replace `call` with `insertions` or `deletions` for a filtered report. The [guide](docs/allele_calling.md) includes your NS5 command, optional configuration, and Slurm submission.
+
 ## Quick start: Stickleback insertions
 
-For new fragmented amplicon analyses, use the [shared caller example](docs/allele_calling.md#small-reproducible-example). The historical motif-based command below remains unchanged; its placed counts can include one-flank and substitution-like evidence and must not be interpreted as validated insertions without independent junction checks.
+For new fragmented amplicon analyses, use the [shared caller example](docs/allele_calling.md#call-indels-from-fastq-and-a-reference). The historical motif-based command below remains unchanged; its placed counts can include one-flank and substitution-like evidence and must not be interpreted as validated insertions without independent junction checks.
 
 The included five-pair FASTQ example needs no aligner or sequencing download:
 

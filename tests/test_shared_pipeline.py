@@ -1,6 +1,7 @@
 import csv
 import gzip
 import json
+import os
 from pathlib import Path
 import random
 import sqlite3
@@ -191,3 +192,119 @@ def test_cli_insertion_view_and_error(tmp_path):
     assert len(table(out / "alleles.tsv")) == 3
     result = subprocess.run([sys.executable, "-m", "indel_toolkit", "validate", str(tmp_path / "absent")], capture_output=True, text=True)
     assert result.returncode == 2 and "error:" in result.stderr
+
+
+def direct_args(data):
+    sample = data["samples"][0]
+    return ["-1", sample["r1"], "-2", sample["r2"], "-t", data["reference"]["path"]]
+
+
+def cli(*args, **kwargs):
+    return subprocess.run([sys.executable, "-m", "indel_toolkit", *map(str, args)], capture_output=True, text=True, **kwargs)
+
+
+def test_direct_inputs_same_calls_as_manifest_without_setup_file(tmp_path):
+    manifest, _ = make_assay(tmp_path)
+    data = json.loads(manifest.read_text())
+    data["designs"] = []
+    manifest.write_text(json.dumps(data))
+    old, direct = tmp_path / "configured", tmp_path / "direct"
+    # Single-sample configurations no longer require repeating --sample either.
+    result = cli("call", manifest, "-o", old)
+    assert result.returncode == 0, result.stderr
+    manifest.unlink()
+    result = cli("call", *direct_args(data), "-o", direct, "--workers", 2, "--batch-size", 2)
+    assert result.returncode == 0, result.stderr
+    a, b = table(old / "alleles.tsv"), table(direct / "alleles.tsv")
+    assert all(row["design_status"] == "not_requested" for row in b)
+    for row in a + b:
+        row.pop("design_status")
+    assert a == b
+    for name in ("coverage.tsv", "unresolved.tsv"):
+        assert (old/name).read_bytes() == (direct/name).read_bytes()
+    with gzip.open(old / "evidence.jsonl.gz") as x, gzip.open(direct / "evidence.jsonl.gz") as y:
+        assert x.read() == y.read()
+    info = json.loads((direct / "run.json").read_text())
+    assert info["sample"] == "r1"
+    assert info["warnings"] == []
+    assert info["total_fragments"] == 5 and info["max_pairs"] is None
+    assert info["manifest"]["reference"]["sequence_sha256"] == data["reference"]["sequence_sha256"]
+    assert info["manifest"]["settings"] == data["settings"]
+    assert not manifest.exists()
+
+
+@pytest.mark.parametrize("mode,view", [("insertions", "insertions.tsv"), ("deletions", "deletions.tsv"), ("audit", None)])
+def test_direct_report_modes_and_sample_override(tmp_path, mode, view):
+    manifest, _ = make_assay(tmp_path)
+    data = json.loads(manifest.read_text())
+    out = tmp_path / mode
+    result = cli(mode, *direct_args(data), "--sample", "custom", "-o", out)
+    assert result.returncode == 0, result.stderr
+    assert json.loads((out / "run.json").read_text())["sample"] == "custom"
+    if view:
+        assert len(table(out / view)) == 1
+    else:
+        assert (out / "coverage.tsv").exists()
+        assert not (out / "alleles.tsv").exists()
+
+
+def test_direct_single_end_and_effective_settings(tmp_path):
+    manifest, _ = make_assay(tmp_path)
+    data = json.loads(manifest.read_text())
+    out = tmp_path / "single"
+    result = cli("call", "-1", data["samples"][0]["r1"], "-t", data["reference"]["path"],
+                 "--min-baseq", 30, "--anchor", 10, "--max-indel", 50, "-o", out)
+    assert result.returncode == 0, result.stderr
+    info = json.loads((out / "run.json").read_text())
+    assert info["counting_unit"] == "single_reads"
+    assert info["manifest"]["settings"]["min_baseq"] == 30
+    assert info["manifest"]["settings"]["anchor"] == 10
+    assert info["manifest"]["settings"]["max_indel"] == 50
+    assert info["total_fragments"] == 5
+    # Overrides go through the same validator for configuration-file runs.
+    result = cli("call", manifest, "--min-baseq", 30, "-o", tmp_path / "configured_override")
+    assert result.returncode == 0, result.stderr
+    info = json.loads((tmp_path / "configured_override" / "run.json").read_text())
+    assert info["manifest"]["settings"]["min_baseq"] == 30
+
+
+@pytest.mark.parametrize("case", ["missing_r1", "missing_reference", "mixed_inputs", "invalid_quality", "multiple_samples"])
+def test_direct_input_errors_before_creating_output(tmp_path, case):
+    manifest, _ = make_assay(tmp_path)
+    data = json.loads(manifest.read_text())
+    args = direct_args(data)
+    if case == "missing_r1":
+        args = args[2:]
+    elif case == "missing_reference":
+        args = args[:-2]
+    elif case == "mixed_inputs":
+        args = [str(manifest), *args]
+    elif case == "invalid_quality":
+        args += ["--min-baseq", "99"]
+    else:
+        data["samples"].append({**data["samples"][0], "id": "second"})
+        manifest.write_text(json.dumps(data))
+        args = [str(manifest)]
+    out = tmp_path / "bad"
+    result = cli("call", *args, "-o", out)
+    assert result.returncode == 2 and "error:" in result.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_slurm_script_accepts_direct_and_existing_submissions(tmp_path, legacy):
+    manifest, _ = make_assay(tmp_path)
+    data = json.loads(manifest.read_text())
+    out = tmp_path / "job output"
+    repo = Path(__file__).resolve().parents[1]
+    args = [str(manifest), "input", str(out)] if legacy else [*direct_args(data), "-o", str(out)]
+    env = dict(os.environ, INDEL_TOOLKIT_DIR=str(repo), SLURM_CPUS_PER_TASK="3",
+               PATH=str(Path(sys.executable).parent)+os.pathsep+os.environ["PATH"], MODE="insertions")
+    env.pop("MAX_PAIRS", None)
+    result = subprocess.run(["bash", str(repo / "scripts" / "alleles.sbatch"), *args], env=env,
+                            cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    info = json.loads((out / "run.json").read_text())
+    assert info["workers"] == 2 and info["total_fragments"] == 5
+    assert info["max_pairs"] == (100000 if legacy else None)
+    assert (out / "insertions.tsv").exists()

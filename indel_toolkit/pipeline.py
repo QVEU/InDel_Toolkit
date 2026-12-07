@@ -17,7 +17,7 @@ from . import __version__
 from .alignment import Mapper
 from .alleles import Edit, allele_id, bounds, equivalence_end, kind, protein_annotation, vcf_allele
 from .calling import call_pair
-from .manifest import load_manifest
+from .manifest import direct_inputs, load_manifest
 from .reads import pairs
 
 _WORKER = None
@@ -121,6 +121,8 @@ def summarize(connection, reference, settings, designs, manifest, out):
             status = "intended" if names else "unexpected"
             if not manifest.get("designs_verified"):
                 status = "unverified_design"
+            if manifest.get("analysis_mode") == "reference_discovery":
+                status = "not_requested"
             vcf = vcf_allele(reference, edits)
             row = {"allele_id": aid, "kind": kind(edits), "edits_json": raw,
                    "net_length_change": sum(e.delta for e in edits),
@@ -138,13 +140,21 @@ def summarize(connection, reference, settings, designs, manifest, out):
 
 
 def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=None,
-        evidence_limit=10000, audit=False, hash_inputs=False):
+        evidence_limit=10000, audit=False, hash_inputs=False, *,
+        reference_path=None, r1=None, r2=None, settings_overrides=None):
     if workers < 1 or batch_size < 1 or evidence_limit < 0 or max_pairs is not None and max_pairs < 1:
         raise ValueError("Invalid workers, batch size, evidence limit, or max pairs")
-    manifest, reference, settings, designs, warnings = load_manifest(manifest_path)
+    if manifest_path is not None:
+        if any(value is not None for value in (reference_path, r1, r2)):
+            raise ValueError("Use either a configuration file or direct -1/-2/-t inputs, not both")
+        manifest, reference, settings, designs, warnings = load_manifest(manifest_path, settings_overrides)
+    else:
+        manifest, reference, settings, designs, warnings = direct_inputs(reference_path, r1, r2, sample_id, settings_overrides)
+    if sample_id is None and len(manifest["samples"]) == 1:
+        sample_id = manifest["samples"][0]["id"]
     selected = [s for s in manifest["samples"] if s["id"] == sample_id]
     if len(selected) != 1 or not selected[0].get("r1"):
-        raise ValueError("Choose a manifest sample with an R1 FASTQ")
+        raise ValueError("Choose --sample from the configuration, with an R1 FASTQ")
     sample = selected[0]
     out = Path(output).resolve()
     out.mkdir(parents=True, exist_ok=False)
