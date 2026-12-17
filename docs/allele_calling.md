@@ -144,7 +144,32 @@ Insertion/deletion length changes can alter how often a fragment spans an event.
 
 Evidence defaults to the first 10,000 nonreference records and is explicitly labeled prefix sampling in `run.json`. Set `--evidence-limit 0` for all nonreference evidence. Original alignments/qualities remain recoverable from the FASTQs; reference-only records are not copied into the evidence file. `--hash-inputs` adds SHA256 for original compressed/uncompressed input files in a separate I/O pass; otherwise size and nanosecond modification time are recorded. All-reference and unused reads are still included in global QC accounting.
 
-Memory is bounded by the reference, a fixed number of submitted batches, and one active table row; observations and allele catalogs live on disk. SQLite spatial queries avoid rescanning every read for every allele. One versus multiple workers and different batch sizes must produce identical scientific tables. Runtime/disk scaling has not been established on the 77-million-pair NS5 library.
+Memory is bounded by the reference, a fixed number of submitted batches, and capped aggregation buffers; fragment signatures and allele catalogs live on disk. Final counting aggregates weighted interval endpoints and sweeps all requested allele windows. It avoids the former repeated fragment-ID queries for each allele. Each pair still contributes at most once per category, and two mates cannot jointly create a spanning observation. One versus multiple workers and different batch sizes must produce identical scientific tables.
+
+## Runtime and recounting
+
+The log and `run.json` now separate `stage_seconds.processing`, `coverage`, and `summary`. Processing includes FASTQ parsing, worker alignment, evidence output and fragment-database writes. Summary is serial, so additional workers do not accelerate it. Coverage and unresolved TSVs are written before summary starts. `phase` distinguishes processing, summarizing and complete; `complete` becomes true only after successful final counting. These stage markers do not implement resume.
+
+To test final counting on an **already completed** calling run without rereading its FASTQs:
+
+```bash
+python -m indel_toolkit recount out/pilot/results -o out/pilot/recount
+cmp out/pilot/results/alleles.tsv out/pilot/recount/alleles.tsv
+```
+
+Run the recount in a batch allocation (one CPU is sufficient), using the Toolkit environment. It opens the source database read-only and writes a new `alleles.tsv` and `recount.json`, including summary runtime. It needs the original reference, or `-t reference.fasta` pointing to the same reference ID and sequence checksum. FASTQ files are not needed. A recount directory is not a full run directory for `export-counts`; use the original completed run. Existing output directories, interrupted runs, audits and inconsistent saved counts are rejected. Do not delete a source database's WAL/SHM files.
+
+Temporary summary tables use SQLite's disk-backed temporary storage and disappear when its connection closes; only `fragments` is required in the retained database. The old auxiliary `alleles`, `supports`, `spans` and `span_bounds` tables are no longer created in new runs. SQLite temporary-file placement can be controlled with `SQLITE_TMPDIR` set to a writable directory with sufficient space, preferably node-local scratch when available. Final runtime and temporary disk requirements still depend on signature diversity and allele count; pilot timings are not a linear full-library ETA.
+
+The reproducible summary benchmark is `benchmark/alleles/counting.py`. For an old/new comparison, extract the old implementation first:
+
+```bash
+git show 9bfda056898a3299612d09e58724ac955e87ee0b:indel_toolkit/pipeline.py > /tmp/old_pipeline.py
+PYTHONPATH=. python benchmark/alleles/counting.py \
+  --legacy-module /tmp/old_pipeline.py --output /tmp/count-benchmark
+```
+
+Seed 20261217 produced 49,549 distinct signatures representing 522,888 weighted pairs and 495 normalized alleles. On the development machine, final counting took 15.26 s with the previous SQL implementation and 1.72 s with interval sweeps; complete allele TSVs were byte-identical. This synthetic summary-only result does not establish cluster speedup or experimental calling accuracy. The recorded result is `benchmark/alleles/counting_results_seed20261217.json`.
 
 ## Counts and selection
 

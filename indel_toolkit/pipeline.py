@@ -15,8 +15,9 @@ import Bio
 import numpy as np
 from . import __version__
 from .alignment import Mapper
-from .alleles import Edit, allele_id, bounds, equivalence_end, kind, protein_annotation, vcf_allele
+from .alleles import Edit, equivalence_end, kind, protein_annotation, vcf_allele
 from .calling import call_pair
+from .counting import prepare_counts, counted_alleles
 from .manifest import direct_inputs, load_manifest
 from .reads import pairs
 
@@ -62,60 +63,21 @@ def _write_table(path, fields, rows):
 
 
 def summarize(connection, reference, settings, designs, manifest, out):
-    connection.execute("CREATE TABLE alleles (id TEXT PRIMARY KEY, edits TEXT NOT NULL)")
-    connection.execute("CREATE TABLE supports (allele TEXT, fragment INTEGER, orientation TEXT, PRIMARY KEY(allele, fragment))")
-    connection.execute("CREATE TABLE spans (id INTEGER PRIMARY KEY, fragment INTEGER, kind INTEGER)")
-    connection.execute("CREATE VIRTUAL TABLE span_bounds USING rtree(id, start, end)")
-    for _, edits in designs:
-        connection.execute("INSERT OR IGNORE INTO alleles VALUES (?,?)", (allele_id(edits), json.dumps([e.as_list() for e in edits])))
-    for fid, signature in connection.execute("SELECT rowid,signature FROM fragments"):
-        fragment = json.loads(signature)
-        for raw in fragment["alleles"]:
-            edits = tuple(Edit(*e) for e in raw)
-            aid = allele_id(edits)
-            connection.execute("INSERT OR IGNORE INTO alleles VALUES (?,?)", (aid, json.dumps(raw)))
-            connection.execute("INSERT OR IGNORE INTO supports VALUES (?,?,?)", (aid, fid, fragment["orientations"][0] if fragment["orientations"] else "?"))
-        for category, key in enumerate(("ref", "call", "mapped")):
-            for start, end in fragment[key]:
-                sid = connection.execute("INSERT INTO spans(fragment,kind) VALUES (?,?)", (fid, category)).lastrowid
-                connection.execute("INSERT INTO span_bounds VALUES (?,?,?)", (sid, start, end))
-    connection.execute("CREATE INDEX span_fragment ON spans(fragment)")
-    connection.commit()
-
-    def span_query(category, lo, hi, overlap=False):
-        # Returning fragment IDs rather than span rows counts overlapping mates once.
-        clause = "b.start <= ? AND b.end >= ?"
-        params = (hi, lo) if overlap else (lo, hi)
-        return ("SELECT s.fragment FROM span_bounds b JOIN spans s ON s.id=b.id "
-                f"WHERE s.kind={category} AND {clause}", params)
-
-    def total(query, params):
-        return connection.execute("SELECT COALESCE(SUM(n),0) FROM fragments WHERE rowid IN (" + query + ")", params).fetchone()[0]
+    summary_started = time.monotonic()
+    def progress(message):
+        print(f"{message} ({time.monotonic()-summary_started:.1f}s in summary)", file=sys.stderr, flush=True)
+    progress("Building shared interval counts")
+    prepare_counts(connection, reference, settings, designs, progress)
     fields = ["allele_id", "kind", "edits_json", "net_length_change", "equivalent_start_ranges_json",
               "design_ids", "design_status", "alternate_pairs", "reference_pairs", "other_local_allele_pairs",
               "informative_pairs", "overlapping_unresolved_pairs", "alternate_fraction", "forward_pairs", "reverse_pairs",
               "vcf_pos_1based", "vcf_ref", "vcf_alt", "protein_json"]
-    # Spatial queries evaluate observed intervals; neither read counts nor nucleotide
-    # coverage are substituted for junction-callable pair counts.
+    # Interval counts preserve pair-level junction callability.
     with open(out / "alleles.tsv", "w", newline="") as handle:
         writer = csv.DictWriter(handle, fields, delimiter="\t", lineterminator="\n")
         writer.writeheader()
-        for aid, raw in connection.execute("SELECT id,edits FROM alleles ORDER BY id"):
+        for aid, raw, counts in counted_alleles(connection):
             edits = tuple(Edit(*e) for e in json.loads(raw))
-            start, end = bounds(reference, edits)
-            lo, hi = start-settings.anchor, end+settings.anchor
-            counts = Counter()
-            support = "SELECT fragment FROM supports WHERE allele=?"
-            counts["alternate"] = total(support, (aid,))
-            ref_query, ref_params = span_query(0, lo, hi)
-            call_query, call_params = span_query(1, lo, hi)
-            mapped_query, mapped_params = span_query(2, start, end, overlap=True)
-            counts["reference"] = total(ref_query + " EXCEPT " + support, ref_params + (aid,))
-            counts["other"] = total(call_query + " EXCEPT " + ref_query + " EXCEPT " + support, call_params + ref_params + (aid,))
-            counts["unresolved"] = total(mapped_query + " EXCEPT " + call_query + " EXCEPT " + ref_query + " EXCEPT " + support,
-                                          mapped_params + call_params + ref_params + (aid,))
-            for orientation, label in (("+", "forward"), ("-", "reverse")):
-                counts[label] = total(support + " AND orientation=?", (aid, orientation))
             depth = counts["alternate"] + counts["reference"] + counts["other"]
             names = [name for name, design in designs if edits == design]
             status = "intended" if names else "unexpected"
@@ -136,7 +98,15 @@ def summarize(connection, reference, settings, designs, manifest, out):
                    "vcf_pos_1based": vcf[0] if vcf else "NA", "vcf_ref": vcf[1] if vcf else "NA", "vcf_alt": vcf[2] if vcf else "NA",
                    "protein_json": json.dumps(protein_annotation(reference, edits, manifest.get("cds")), sort_keys=True)}
             writer.writerow(row)
-    return connection.execute("SELECT COUNT(*) FROM alleles").fetchone()[0]
+    return connection.execute("SELECT COUNT(*) FROM count_alleles").fetchone()[0]
+
+
+def _save_run(out, provenance):
+    temporary = out / "run.json.tmp"
+    with temporary.open("w") as handle:
+        json.dump(provenance, handle, indent=2)
+        handle.write("\n")
+    temporary.replace(out / "run.json")
 
 
 def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=None,
@@ -180,8 +150,7 @@ def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=
             if hash_inputs:
                 with path.open("rb") as handle:
                     provenance["inputs"][key]["sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
-    with open(out / "run.json", "w") as handle:
-        json.dump(provenance | {"complete": False}, handle, indent=2)
+    _save_run(out, provenance | {"complete": False, "phase": "processing"})
     source = pairs(sample["r1"], sample.get("r2"))
     if max_pairs:
         source = itertools.islice(source, max_pairs)
@@ -189,6 +158,7 @@ def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=
     connection.execute("CREATE TABLE fragments (signature TEXT PRIMARY KEY, n INTEGER NOT NULL)")
     connection.execute("PRAGMA journal_mode=WAL")
     executor = None
+    processing_started = time.monotonic()
     try:
         if workers == 1:
             _initialize(reference, settings, manifest.get("primer_masks", []), manifest.get("target_intervals", []))
@@ -234,19 +204,30 @@ def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=
                 if records >= next_progress:
                     print(f"{records:,} fragments; {qc['allele']:,} allele, {qc['unresolved']:,} unresolved", file=sys.stderr, flush=True)
                     next_progress = records + 100000
-        allele_count = 0 if audit else summarize(connection, reference, settings, designs, manifest, out)
+        processing_seconds = time.monotonic()-processing_started
+        print(f"Read processing finished: {records:,} fragments in {processing_seconds:.1f}s; writing coverage", file=sys.stderr, flush=True)
+        provenance.update({"complete": False, "phase": "summarizing", "total_fragments": records,
+                           "outcomes": dict(qc), "overlap": dict(overlap_counts), "read_quality": dict(raw_quality),
+                           "evidence_records": evidence_written, "nonreference_records": records-qc["reference"],
+                           "stage_seconds": {"processing": processing_seconds}})
+        _save_run(out, provenance)
+        output_started = time.monotonic()
         mapped, exact = np.cumsum(mapped_depth), np.cumsum(ref_depth)
         _write_table(out / "coverage.tsv", ["position_1based", "mapped_pair_depth", "hq_reference_base_pair_depth", "primer_masked"],
                      ({"position_1based": p+1, "mapped_pair_depth": int(mapped[p]), "hq_reference_base_pair_depth": int(exact[p]),
                        "primer_masked": int(any(a <= p < b for a, b in manifest.get("primer_masks", [])))} for p in range(len(reference))))
         _write_table(out / "unresolved.tsv", ["reason", "pairs"], ({"reason": r, "pairs": n} for r, n in sorted(reasons.items())))
-        provenance.update({"complete": True, "total_fragments": records, "outcomes": dict(qc),
+        coverage_seconds = time.monotonic()-output_started
+        summary_started = time.monotonic()
+        allele_count = 0 if audit else summarize(connection, reference, settings, designs, manifest, out)
+        summary_seconds = time.monotonic()-summary_started
+        print(f"Allele summary finished: {allele_count:,} alleles in {summary_seconds:.1f}s", file=sys.stderr, flush=True)
+        provenance["stage_seconds"].update(coverage=coverage_seconds, summary=summary_seconds)
+        provenance.update({"complete": True, "phase": "complete", "total_fragments": records, "outcomes": dict(qc),
                            "overlap": dict(overlap_counts), "read_quality": dict(raw_quality), "alleles": allele_count,
                            "evidence_records": evidence_written, "nonreference_records": records-qc["reference"],
                            "seconds": time.monotonic()-started})
-        with open(out / "run.json", "w") as handle:
-            json.dump(provenance, handle, indent=2)
-            handle.write("\n")
+        _save_run(out, provenance)
         return provenance
     finally:
         if executor:

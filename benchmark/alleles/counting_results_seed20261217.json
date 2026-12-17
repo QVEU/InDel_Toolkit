@@ -1,0 +1,18 @@
+{
+  "seed": 20261217,
+  "requested_signatures": 50000,
+  "requested_alleles": 500,
+  "sqlite": "3.55.0",
+  "seconds": {
+    "optimized": 1.717125210000063,
+    "legacy": 15.263620265999975
+  },
+  "sha256": {
+    "optimized": "3d2efa673d66ce19e5fe82584f93e23d4dcf0667cc4e9b1f930cb5acc6d0e659",
+    "legacy": "3d2efa673d66ce19e5fe82584f93e23d4dcf0667cc4e9b1f930cb5acc6d0e659"
+  },
+  "distinct_signatures": 49549,
+  "weighted_pairs": 522888,
+  "alleles": 495,
+  "identical_tables": true
+}

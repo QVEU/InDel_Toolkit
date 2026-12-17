@@ -308,3 +308,65 @@ def test_slurm_script_accepts_direct_and_existing_submissions(tmp_path, legacy):
     assert info["workers"] == 2 and info["total_fragments"] == 5
     assert info["max_pairs"] == (100000 if legacy else None)
     assert (out / "insertions.tsv").exists()
+
+
+def test_recount_completed_run_without_fastqs_preserves_source(tmp_path):
+    manifest, _ = make_assay(tmp_path)
+    source = tmp_path / "source"
+    info = run(manifest, "input", source)
+    assert set(info["stage_seconds"]) == {"processing", "coverage", "summary"}
+    assert all(t >= 0 for t in info["stage_seconds"].values())
+    for path in info["inputs"].values():
+        Path(path["path"]).unlink()
+    before = (source / "fragments.sqlite3").read_bytes()
+    old_info = (source / "run.json").read_bytes()
+    out = tmp_path / "recount"
+    result = cli("recount", source, "-o", out)
+    assert result.returncode == 0, result.stderr
+    assert (out / "alleles.tsv").read_bytes() == (source / "alleles.tsv").read_bytes()
+    assert (source / "fragments.sqlite3").read_bytes() == before
+    assert (source / "run.json").read_bytes() == old_info
+    assert json.loads((out / "recount.json").read_text())["complete"]
+    assert not (out / "run.json").exists()  # A recount is not a new FASTQ run.
+    result = cli("recount", source, "-o", out)
+    assert result.returncode == 2
+
+
+@pytest.mark.parametrize("failure", ["incomplete", "wrong_reference", "counts"])
+def test_recount_rejects_incomplete_or_inconsistent_source(tmp_path, failure):
+    manifest, _ = make_assay(tmp_path)
+    source = tmp_path / "source"
+    run(manifest, "input", source)
+    data = json.loads((source / "run.json").read_text())
+    args = []
+    if failure == "incomplete":
+        data["complete"] = False
+    elif failure == "wrong_reference":
+        wrong = tmp_path / "wrong.fa"
+        wrong.write_text(">synthetic\nACGT\n")
+        args = ["-t", wrong]
+    else:
+        data["total_fragments"] += 1
+    (source / "run.json").write_text(json.dumps(data))
+    out = tmp_path / "bad_recount"
+    result = cli("recount", source, "-o", out, *args)
+    assert result.returncode == 2 and not out.exists()
+
+
+def test_summary_failure_preserves_processing_timings_and_coverage(tmp_path, monkeypatch):
+    import indel_toolkit.pipeline as pipeline
+    manifest, _ = make_assay(tmp_path)
+    out = tmp_path / "failed_summary"
+
+    def fail(*args):
+        assert (out / "coverage.tsv").exists()
+        assert (out / "unresolved.tsv").exists()
+        raise RuntimeError("interrupted summary")
+
+    monkeypatch.setattr(pipeline, "summarize", fail)
+    with pytest.raises(RuntimeError, match="interrupted summary"):
+        run(manifest, "input", out)
+    info = json.loads((out / "run.json").read_text())
+    assert not info["complete"] and info["phase"] == "summarizing"
+    assert info["total_fragments"] == 5
+    assert info["stage_seconds"]["processing"] >= 0

@@ -3,11 +3,13 @@ import argparse
 import csv
 import json
 from pathlib import Path
+import sqlite3
 import sys
 from . import __version__
 from .manifest import initialize, load_manifest
 from .pipeline import run
 from .exports import compare, export_counts
+from .recount import recount
 
 
 def main(argv=None):
@@ -39,6 +41,10 @@ def main(argv=None):
         p.add_argument("--min-baseq", type=int, help="Minimum base quality (default: 25; overrides configuration)")
         p.add_argument("--anchor", type=int, help="Required flanking bases per side (default: 12; overrides configuration)")
         p.add_argument("--max-indel", type=int, help="Maximum indel length (default: 100; overrides configuration)")
+    rec = sub.add_parser("recount", help="Rebuild allele counts from a completed run without reading FASTQs")
+    rec.add_argument("run", help="Completed calling run directory")
+    rec.add_argument("-o", "--output", required=True, help="New directory for alleles.tsv and recount.json")
+    rec.add_argument("-t", "--reference", help="Reference path override; must match the recorded sequence checksum")
     export = sub.add_parser("export-counts", help="Long count table with explicit missingness and sample relationships")
     export.add_argument("runs", nargs="+")
     export.add_argument("-o", "--output", required=True)
@@ -55,6 +61,8 @@ def main(argv=None):
         elif args.command == "validate":
             data, ref, cfg, designs, warnings = load_manifest(args.manifest)
             print(json.dumps({"valid": True, "reference_length": len(ref), "warnings": warnings}, indent=2))
+        elif args.command == "recount":
+            print(json.dumps(recount(args.run, args.output, args.reference), indent=2))
         elif args.command == "export-counts":
             export_counts(args.runs, args.output)
         elif args.command == "compare":
@@ -75,8 +83,8 @@ def main(argv=None):
                         changes = [len(alt)-(end-start) for start, end, alt in json.loads(row["edits_json"])]
                         if any(x > 0 if args.command == "insertions" else x < 0 for x in changes):
                             writer.writerow(row)
-            print(json.dumps({k: info[k] for k in ("total_fragments", "outcomes", "alleles", "seconds", "warnings")}, indent=2))
-    except (ValueError, KeyError, OSError) as exc:
+            print(json.dumps({k: info[k] for k in ("total_fragments", "outcomes", "alleles", "seconds", "stage_seconds", "warnings")}, indent=2))
+    except (ValueError, KeyError, OSError, sqlite3.Error) as exc:
         parser.exit(2, f"error: {exc}\n")
 
 
