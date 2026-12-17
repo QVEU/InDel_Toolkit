@@ -55,6 +55,36 @@ python -m indel_toolkit call \
 
 This runs all pairs and writes `results/indels/alleles.tsv`, including insertions, deletions, substitutions, and combined changes. No `init` or `validate` step is needed; settings are recorded automatically with the results. Replace `call` with `insertions` or `deletions` for a filtered report. The [guide](docs/allele_calling.md) includes your NS5 command, optional configuration, and Slurm submission.
 
+### Run every sample in a folder on Slurm
+
+From the repository directory, with the environment activated, this submits one job per sample. It pairs each `*_R1_001.fastq.gz` with its `*_R2_001.fastq.gz` mate (Illumina naming; adjust the suffix for other naming schemes):
+
+```bash
+FASTQ_DIR=/path/to/fastq
+REFERENCE=/path/to/reference.fasta
+OUT=results/allele_calls
+mkdir -p "$OUT"
+
+for R1 in "$FASTQ_DIR"/*_R1_001.fastq.gz; do
+  R2="${R1/_R1_001.fastq.gz/_R2_001.fastq.gz}"
+  SAMPLE=$(basename "$R1" _R1_001.fastq.gz)
+  if [[ ! -f "$R2" ]]; then echo "skip $SAMPLE: no R2"; continue; fi
+  if [[ -e "$OUT/$SAMPLE" ]]; then echo "skip $SAMPLE: output exists"; continue; fi
+  sbatch --cpus-per-task=33 --mem=32G --job-name="indel-$SAMPLE" \
+    --output="$OUT/$SAMPLE.%j.log" \
+    scripts/alleles.sbatch -1 "$R1" -2 "$R2" -t "$REFERENCE" -o "$OUT/$SAMPLE"
+done
+```
+
+- `scripts/alleles.sbatch` runs one fewer worker than the CPUs requested, so `--cpus-per-task=33` gives 32 workers plus the coordinator. Choose a CPU count your nodes and queue allow.
+- Each worker is a separate Python process, so memory grows with the worker count; the final allele summary also needs roughly 0.4 GB per million read pairs. `--mem=32G` suits 32 workers on samples of a few million pairs. Check real usage with `sacct -j JOBID --format=MaxRSS` and adjust.
+- Each sample writes `$OUT/<sample>/` and a log `$OUT/<sample>.<jobid>.log`. Output folders must not already exist, so the loop skips finished samples and can be rerun after failures; delete a sample's folder to rerun it.
+- Prefix `sbatch` with `echo` to preview the submissions. Set `MODE=insertions` or `MODE=deletions` before `sbatch` for filtered reports, or `MAX_PAIRS=100000` for a quick pilot (then delete the pilot folders before the full run).
+
+### Shared caller runtime
+
+Read mapping dominates runtime and scales with `--workers`. The allele summary that builds `alleles.tsv` uses sorted in-memory interval lookups (since PR #6), replacing per-allele SQLite spatial queries whose cost grew with alleles × fragments; one 1,000,000-pair run previously spent about 27 of its 31.5 minutes in that step. On simulated 150-base paired reads, a 20,000-pair run fell from 215 s to 12 s with byte-identical outputs, and 200,000 pairs with 17,546 alleles took 7 s to summarize. `fragments.sqlite3` now holds the `fragments`, `alleles`, and `supports` tables; the `spans` and `span_bounds` index tables are no longer written.
+
 ## Quick start: Stickleback insertions
 
 For new fragmented amplicon analyses, use the [shared caller example](docs/allele_calling.md#call-indels-from-fastq-and-a-reference). The historical motif-based command below remains unchanged; its placed counts can include one-flank and substitution-like evidence and must not be interpreted as validated insertions without independent junction checks.

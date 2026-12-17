@@ -1,4 +1,5 @@
 """Bounded-memory streaming, pair-level sufficient statistics, and count exports."""
+from array import array
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 import csv
@@ -65,7 +66,8 @@ class _Spans:
     """Fragment intervals sorted by start for windowed containment/overlap lookups."""
 
     def __init__(self, rows):
-        data = np.array(rows, dtype=np.int64).reshape(-1, 3)
+        # rows: flat array("q") of fragment, start, end triples (24 bytes per span).
+        data = np.frombuffer(rows, dtype=np.int64).reshape(-1, 3) if len(rows) else np.zeros((0, 3), np.int64)
         data = data[np.argsort(data[:, 1], kind="stable")]
         self.fragment, self.start, self.end = data[:, 0], data[:, 1], data[:, 2]
         self.longest = int((self.end - self.start).max()) if len(data) else 0
@@ -89,26 +91,30 @@ def summarize(connection, reference, settings, designs, manifest, out):
     alleles, supports = {}, {}
     for _, edits in designs:
         alleles.setdefault(allele_id(edits), json.dumps([e.as_list() for e in edits]))
-    span_rows = ([], [], [])
-    weights = {}
+    span_rows = (array("q"), array("q"), array("q"))
+    fids, counts_n = array("q"), array("q")
     for fid, signature, n in connection.execute("SELECT rowid,signature,n FROM fragments"):
         fragment = json.loads(signature)
-        weights[fid] = n
+        fids.append(fid)
+        counts_n.append(n)
         for raw in fragment["alleles"]:
             edits = tuple(Edit(*e) for e in raw)
             aid = allele_id(edits)
             alleles.setdefault(aid, json.dumps(raw))
             supports.setdefault(aid, {}).setdefault(fid, fragment["orientations"][0] if fragment["orientations"] else "?")
         for category, key in enumerate(("ref", "call", "mapped")):
-            span_rows[category].extend((fid, start, end) for start, end in fragment[key])
+            for start, end in fragment[key]:
+                span_rows[category].extend((fid, start, end))
     connection.executemany("INSERT INTO alleles VALUES (?,?)", alleles.items())
     connection.executemany("INSERT INTO supports VALUES (?,?,?)",
                            ((aid, fid, o) for aid, frags in supports.items() for fid, o in frags.items()))
     connection.commit()
     ref_spans, call_spans, mapped_spans = (_Spans(rows) for rows in span_rows)
-    size = max(weights, default=0) + 1
+    del span_rows
+    fids = np.frombuffer(fids, dtype=np.int64) if len(fids) else np.zeros(0, np.int64)
+    size = int(fids.max()) + 1 if len(fids) else 1
     n = np.zeros(size, dtype=np.int64)
-    n[list(weights)] = list(weights.values())
+    n[fids] = np.frombuffer(counts_n, dtype=np.int64) if len(counts_n) else 0
     mark = np.zeros(size, dtype=np.int8)
 
     def tally(ids, level):
