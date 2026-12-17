@@ -3,7 +3,9 @@ from dataclasses import dataclass
 import gzip
 from itertools import zip_longest
 import math
+import numpy as np
 
+_N = ord("N")
 _COMP = str.maketrans("ACGTN", "TGCAN")
 
 
@@ -79,13 +81,20 @@ def overlap_consensus(a, b, settings, mapped_offset=None):
     candidates = []
     allowed = range(max(0, len(a.seq)-len(b.seq)), len(a.seq)-settings.min_overlap+1)
     offsets = allowed if mapped_offset is None else [mapped_offset] if mapped_offset in allowed else []
-    for offset in offsets:
-        length = len(a.seq)-offset
-        aa, bb = a.seq[offset:], b.seq[:length]
-        informative = sum(x != "N" and y != "N" for x, y in zip(aa, bb))
-        mismatch = sum(x != y or x == "N" for x, y in zip(aa, bb))
-        if informative >= settings.min_overlap and mismatch <= length * settings.max_overlap_mismatch:
-            candidates.append((informative - 5*mismatch, offset))
+    offsets = np.asarray(offsets, dtype=np.intp)
+    if len(offsets):
+        # One vectorized pass over all offsets; row r compares a.seq[offset:] with b.seq[:length].
+        n = len(a.seq)
+        x = np.frombuffer(a.seq.encode() + b"\0"*n, dtype=np.uint8)
+        y = np.frombuffer(b.seq[:n].encode().ljust(n, b"\0"), dtype=np.uint8)
+        aa = np.lib.stride_tricks.sliding_window_view(x, n)[offsets]
+        lengths = n - offsets
+        valid = np.arange(n) < lengths[:, None]
+        informative = ((aa != _N) & (y != _N) & valid).sum(axis=1)
+        mismatch = (((aa != y) | (aa == _N)) & valid).sum(axis=1)
+        for offset, length, inf, mis in zip(offsets.tolist(), lengths.tolist(), informative.tolist(), mismatch.tolist()):
+            if inf >= settings.min_overlap and mis <= length * settings.max_overlap_mismatch:
+                candidates.append((inf - 5*mis, offset))
     if not candidates:
         return None, "unmerged"
     candidates.sort(reverse=True)

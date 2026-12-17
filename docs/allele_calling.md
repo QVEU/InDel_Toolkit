@@ -122,7 +122,7 @@ Candidate detection is sequence-general; it does not require the exact insert mo
 | `coverage.tsv` | Ordinary mapped pair depth and high-quality reference-base pair depth per nucleotide; neither is automatically junction-callable depth |
 | `unresolved.tsv` | Pair outcome/rejection reasons, including QC/off-target/unplaced reasons |
 | `evidence.jsonl.gz` | Read IDs, original sequences/qualities, alignment coordinates, edits, ranking scores, ungapped competitor score, mate/overlap outcomes |
-| `fragments.sqlite3` | Pair-level sufficient statistics, preserving abundance; disk-backed aggregation and spatial indexing |
+| `fragments.sqlite3` | Pair-level sufficient statistics, preserving abundance (`fragments`), plus the `alleles` and `supports` tables |
 | `run.json` | Effective manifest, reference hash, input metadata, versions, thresholds, accounting, timing, completeness, and warnings |
 | `insertions.tsv` / `deletions.tsv` | Optional filtered views selected by the corresponding command; complex alleles stay intact |
 

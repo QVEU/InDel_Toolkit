@@ -61,36 +61,60 @@ def _write_table(path, fields, rows):
         writer.writerows(rows)
 
 
+class _Spans:
+    """Fragment intervals sorted by start for windowed containment/overlap lookups."""
+
+    def __init__(self, rows):
+        data = np.array(rows, dtype=np.int64).reshape(-1, 3)
+        data = data[np.argsort(data[:, 1], kind="stable")]
+        self.fragment, self.start, self.end = data[:, 0], data[:, 1], data[:, 2]
+        self.longest = int((self.end - self.start).max()) if len(data) else 0
+
+    def containing(self, lo, hi):
+        """Fragments with a span satisfying start <= lo and end >= hi."""
+        i = np.searchsorted(self.start, hi - self.longest, "left")
+        j = np.searchsorted(self.start, lo, "right")
+        return self.fragment[i:j][self.end[i:j] >= hi]
+
+    def overlapping(self, lo, hi):
+        """Fragments with a span satisfying start <= hi and end >= lo."""
+        i = np.searchsorted(self.start, lo - self.longest, "left")
+        j = np.searchsorted(self.start, hi, "right")
+        return self.fragment[i:j][self.end[i:j] >= lo]
+
+
 def summarize(connection, reference, settings, designs, manifest, out):
     connection.execute("CREATE TABLE alleles (id TEXT PRIMARY KEY, edits TEXT NOT NULL)")
     connection.execute("CREATE TABLE supports (allele TEXT, fragment INTEGER, orientation TEXT, PRIMARY KEY(allele, fragment))")
-    connection.execute("CREATE TABLE spans (id INTEGER PRIMARY KEY, fragment INTEGER, kind INTEGER)")
-    connection.execute("CREATE VIRTUAL TABLE span_bounds USING rtree(id, start, end)")
+    alleles, supports = {}, {}
     for _, edits in designs:
-        connection.execute("INSERT OR IGNORE INTO alleles VALUES (?,?)", (allele_id(edits), json.dumps([e.as_list() for e in edits])))
-    for fid, signature in connection.execute("SELECT rowid,signature FROM fragments"):
+        alleles.setdefault(allele_id(edits), json.dumps([e.as_list() for e in edits]))
+    span_rows = ([], [], [])
+    weights = {}
+    for fid, signature, n in connection.execute("SELECT rowid,signature,n FROM fragments"):
         fragment = json.loads(signature)
+        weights[fid] = n
         for raw in fragment["alleles"]:
             edits = tuple(Edit(*e) for e in raw)
             aid = allele_id(edits)
-            connection.execute("INSERT OR IGNORE INTO alleles VALUES (?,?)", (aid, json.dumps(raw)))
-            connection.execute("INSERT OR IGNORE INTO supports VALUES (?,?,?)", (aid, fid, fragment["orientations"][0] if fragment["orientations"] else "?"))
+            alleles.setdefault(aid, json.dumps(raw))
+            supports.setdefault(aid, {}).setdefault(fid, fragment["orientations"][0] if fragment["orientations"] else "?")
         for category, key in enumerate(("ref", "call", "mapped")):
-            for start, end in fragment[key]:
-                sid = connection.execute("INSERT INTO spans(fragment,kind) VALUES (?,?)", (fid, category)).lastrowid
-                connection.execute("INSERT INTO span_bounds VALUES (?,?,?)", (sid, start, end))
-    connection.execute("CREATE INDEX span_fragment ON spans(fragment)")
+            span_rows[category].extend((fid, start, end) for start, end in fragment[key])
+    connection.executemany("INSERT INTO alleles VALUES (?,?)", alleles.items())
+    connection.executemany("INSERT INTO supports VALUES (?,?,?)",
+                           ((aid, fid, o) for aid, frags in supports.items() for fid, o in frags.items()))
     connection.commit()
+    ref_spans, call_spans, mapped_spans = (_Spans(rows) for rows in span_rows)
+    size = max(weights, default=0) + 1
+    n = np.zeros(size, dtype=np.int64)
+    n[list(weights)] = list(weights.values())
+    mark = np.zeros(size, dtype=np.int8)
 
-    def span_query(category, lo, hi, overlap=False):
-        # Returning fragment IDs rather than span rows counts overlapping mates once.
-        clause = "b.start <= ? AND b.end >= ?"
-        params = (hi, lo) if overlap else (lo, hi)
-        return ("SELECT s.fragment FROM span_bounds b JOIN spans s ON s.id=b.id "
-                f"WHERE s.kind={category} AND {clause}", params)
-
-    def total(query, params):
-        return connection.execute("SELECT COALESCE(SUM(n),0) FROM fragments WHERE rowid IN (" + query + ")", params).fetchone()[0]
+    def tally(ids, level):
+        # Fragment IDs rather than span rows: overlapping mates count once.
+        ids = np.unique(ids)
+        return int(n[ids[mark[ids] == level]].sum())
     fields = ["allele_id", "kind", "edits_json", "net_length_change", "equivalent_start_ranges_json",
               "design_ids", "design_status", "alternate_pairs", "reference_pairs", "other_local_allele_pairs",
               "informative_pairs", "overlapping_unresolved_pairs", "alternate_fraction", "forward_pairs", "reverse_pairs",
@@ -100,22 +124,27 @@ def summarize(connection, reference, settings, designs, manifest, out):
     with open(out / "alleles.tsv", "w", newline="") as handle:
         writer = csv.DictWriter(handle, fields, delimiter="\t", lineterminator="\n")
         writer.writeheader()
-        for aid, raw in connection.execute("SELECT id,edits FROM alleles ORDER BY id"):
+        for aid in sorted(alleles):
+            raw = alleles[aid]
             edits = tuple(Edit(*e) for e in json.loads(raw))
             start, end = bounds(reference, edits)
             lo, hi = start-settings.anchor, end+settings.anchor
             counts = Counter()
-            support = "SELECT fragment FROM supports WHERE allele=?"
-            counts["alternate"] = total(support, (aid,))
-            ref_query, ref_params = span_query(0, lo, hi)
-            call_query, call_params = span_query(1, lo, hi)
-            mapped_query, mapped_params = span_query(2, start, end, overlap=True)
-            counts["reference"] = total(ref_query + " EXCEPT " + support, ref_params + (aid,))
-            counts["other"] = total(call_query + " EXCEPT " + ref_query + " EXCEPT " + support, call_params + ref_params + (aid,))
-            counts["unresolved"] = total(mapped_query + " EXCEPT " + call_query + " EXCEPT " + ref_query + " EXCEPT " + support,
-                                          mapped_params + call_params + ref_params + (aid,))
+            support = supports.get(aid, {})
+            support_ids = np.fromiter(support, dtype=np.int64, count=len(support))
+            counts["alternate"] = int(n[support_ids].sum())
             for orientation, label in (("+", "forward"), ("-", "reverse")):
-                counts[label] = total(support + " AND orientation=?", (aid, orientation))
+                counts[label] = sum(int(n[f]) for f, o in support.items() if o == orientation)
+            # Precedence matches the former SQL EXCEPT chain:
+            # support > reference window > other call > overlapping mapped span.
+            mapped_ids = mapped_spans.overlapping(start, end)
+            call_ids = call_spans.containing(lo, hi)
+            ref_ids = ref_spans.containing(lo, hi)
+            mark[mapped_ids], mark[call_ids], mark[ref_ids], mark[support_ids] = 1, 2, 3, 4
+            counts["reference"] = tally(ref_ids, 3)
+            counts["other"] = tally(call_ids, 2)
+            counts["unresolved"] = tally(mapped_ids, 1)
+            mark[mapped_ids] = mark[call_ids] = mark[ref_ids] = mark[support_ids] = 0
             depth = counts["alternate"] + counts["reference"] + counts["other"]
             names = [name for name, design in designs if edits == design]
             status = "intended" if names else "unexpected"
@@ -136,7 +165,7 @@ def summarize(connection, reference, settings, designs, manifest, out):
                    "vcf_pos_1based": vcf[0] if vcf else "NA", "vcf_ref": vcf[1] if vcf else "NA", "vcf_alt": vcf[2] if vcf else "NA",
                    "protein_json": json.dumps(protein_annotation(reference, edits, manifest.get("cds")), sort_keys=True)}
             writer.writerow(row)
-    return connection.execute("SELECT COUNT(*) FROM alleles").fetchone()[0]
+    return len(alleles)
 
 
 def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=None,
