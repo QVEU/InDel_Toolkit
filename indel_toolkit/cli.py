@@ -35,6 +35,7 @@ def main(argv=None):
         p.add_argument("--batch-size", type=int, default=1000)
         p.add_argument("--max-pairs", type=int)
         p.add_argument("--evidence-limit", type=int, default=10000, help="First nonreference records saved; 0 means all")
+        p.add_argument("--scratch", help="Local directory for the working SQLite database (default: $INDEL_TOOLKIT_SCRATCH, else the output directory); use node-local disk on clusters with shared filesystems")
         p.add_argument("--hash-inputs", action="store_true", help="Hash original FASTQ files in an additional I/O pass")
         p.add_argument("--min-baseq", type=int, help="Minimum base quality (default: 25; overrides configuration)")
         p.add_argument("--anchor", type=int, help="Required flanking bases per side (default: 12; overrides configuration)")
@@ -63,7 +64,7 @@ def main(argv=None):
             overrides = {key: getattr(args, key) for key in ("min_baseq", "anchor", "max_indel") if getattr(args, key) is not None}
             info = run(args.manifest, args.sample, args.output, args.workers, args.batch_size, args.max_pairs,
                        args.evidence_limit, args.command == "audit", args.hash_inputs,
-                       reference_path=args.reference, r1=args.r1, r2=args.r2, settings_overrides=overrides)
+                       reference_path=args.reference, r1=args.r1, r2=args.r2, settings_overrides=overrides, scratch=args.scratch)
             if args.command in ("insertions", "deletions"):
                 # Filtered views preserve complex alleles as complete rows. The
                 # all-allele table remains the authoritative nonduplicated output.

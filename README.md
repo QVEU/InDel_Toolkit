@@ -70,20 +70,22 @@ for R1 in "$FASTQ_DIR"/*_R1_001.fastq.gz; do
   SAMPLE=$(basename "$R1" _R1_001.fastq.gz)
   if [[ ! -f "$R2" ]]; then echo "skip $SAMPLE: no R2"; continue; fi
   if [[ -e "$OUT/$SAMPLE" ]]; then echo "skip $SAMPLE: output exists"; continue; fi
-  sbatch --cpus-per-task=33 --mem=32G --job-name="indel-$SAMPLE" \
+  sbatch --cpus-per-task=9 --mem=64G --time=72:00:00 --job-name="indel-$SAMPLE" \
     --output="$OUT/$SAMPLE.%j.log" \
     scripts/alleles.sbatch -1 "$R1" -2 "$R2" -t "$REFERENCE" -o "$OUT/$SAMPLE"
 done
 ```
 
-- `scripts/alleles.sbatch` runs one fewer worker than the CPUs requested, so `--cpus-per-task=33` gives 32 workers plus the coordinator. Choose a CPU count your nodes and queue allow.
-- Each worker is a separate Python process, so memory grows with the worker count; the final allele summary also needs roughly 0.4 GB per million read pairs. `--mem=32G` suits 32 workers on samples of a few million pairs. Check real usage with `sacct -j JOBID --format=MaxRSS` and adjust.
+- `scripts/alleles.sbatch` runs one fewer worker than the CPUs requested, so `--cpus-per-task=9` gives 8 workers plus the coordinator. A single coordinator process reads the FASTQs and aggregates results, so throughput levels off at a few thousand pairs per second; more than about 8 workers rarely helps, and fewer CPUs per job lets more samples run at once.
+- The script builds the working SQLite database in `$TMPDIR` (else `/tmp`) and moves it into the output folder at the end. On shared filesystems such as GPFS, NFS, or Lustre, building it in place made a 45-million-pair sample take more than a day with workers mostly idle. Override with `INDEL_TOOLKIT_SCRATCH=/path/to/local/disk`; the database can reach tens of GB for samples with tens of millions of pairs, so the location needs that much free space (check with `df -h`). Outside Slurm, pass `--scratch DIR`.
+- The final allele summary loads every fragment interval, roughly 0.4 GB per million read pairs, on top of about 2 GB of SQLite cache and ~100 MB per worker. `--mem=64G` covers samples up to roughly 100 million pairs. Check real usage with `sacct -j JOBID --format=MaxRSS` and adjust.
+- Expect roughly 4 hours per 50 million pairs (an estimate from about 3,500 pairs per second); set `--time` with margin, since results are written only when a run completes.
 - Each sample writes `$OUT/<sample>/` and a log `$OUT/<sample>.<jobid>.log`. Output folders must not already exist, so the loop skips finished samples and can be rerun after failures; delete a sample's folder to rerun it.
 - Prefix `sbatch` with `echo` to preview the submissions. Set `MODE=insertions` or `MODE=deletions` before `sbatch` for filtered reports, or `MAX_PAIRS=100000` for a quick pilot (then delete the pilot folders before the full run).
 
 ### Shared caller runtime
 
-Read mapping dominates runtime and scales with `--workers`. The allele summary that builds `alleles.tsv` uses sorted in-memory interval lookups (since PR #6), replacing per-allele SQLite spatial queries whose cost grew with alleles × fragments; one 1,000,000-pair run previously spent about 27 of its 31.5 minutes in that step. On simulated 150-base paired reads, a 20,000-pair run fell from 215 s to 12 s with byte-identical outputs, and 200,000 pairs with 17,546 alleles took 7 s to summarize. `fragments.sqlite3` now holds the `fragments`, `alleles`, and `supports` tables; the `spans` and `span_bounds` index tables are no longer written.
+Read mapping dominates runtime and scales with `--workers` up to the coordinator's limit (see above). The allele summary that builds `alleles.tsv` uses sorted in-memory interval lookups (since PR #6), replacing per-allele SQLite spatial queries whose cost grew with alleles × fragments; one 1,000,000-pair run previously spent about 27 of its 31.5 minutes in that step. On simulated 150-base paired reads, a 20,000-pair run fell from 215 s to 12 s with byte-identical outputs, and 200,000 pairs with 17,546 alleles took 7 s to summarize. `fragments.sqlite3` now holds the `fragments`, `alleles`, and `supports` tables; the `spans` and `span_bounds` index tables are no longer written.
 
 ## Quick start: Stickleback insertions
 

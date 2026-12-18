@@ -81,6 +81,20 @@ def test_workers_and_batch_boundaries_identical(tmp_path):
         assert x.read() == y.read()
 
 
+def test_scratch_database_matches_and_is_moved(tmp_path):
+    manifest, _ = make_assay(tmp_path)
+    a, b, scratch = tmp_path / "direct", tmp_path / "scratched", tmp_path / "scratch"
+    scratch.mkdir()
+    run(manifest, "input", a, workers=1)
+    run(manifest, "input", b, workers=2, scratch=scratch)
+    for name in ("alleles.tsv", "coverage.tsv", "unresolved.tsv"):
+        assert (a/name).read_bytes() == (b/name).read_bytes()
+    query = "SELECT signature, n FROM fragments ORDER BY signature"
+    assert sqlite3.connect(a/"fragments.sqlite3").execute(query).fetchall() == \
+        sqlite3.connect(b/"fragments.sqlite3").execute(query).fetchall()
+    assert not any(scratch.iterdir())
+
+
 def test_audit_limits_provenance_and_does_not_overwrite(tmp_path):
     manifest, _ = make_assay(tmp_path)
     out = tmp_path / "audit"
