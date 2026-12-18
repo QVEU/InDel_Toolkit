@@ -8,9 +8,12 @@ import hashlib
 import itertools
 import json
 from pathlib import Path
+import os
 import platform
+import shutil
 import sqlite3
 import sys
+import tempfile
 import time
 import Bio
 import numpy as np
@@ -176,7 +179,7 @@ def summarize(connection, reference, settings, designs, manifest, out):
 
 def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=None,
         evidence_limit=10000, audit=False, hash_inputs=False, *,
-        reference_path=None, r1=None, r2=None, settings_overrides=None):
+        reference_path=None, r1=None, r2=None, settings_overrides=None, scratch=None):
     if workers < 1 or batch_size < 1 or evidence_limit < 0 or max_pairs is not None and max_pairs < 1:
         raise ValueError("Invalid workers, batch size, evidence limit, or max pairs")
     if manifest_path is not None:
@@ -220,9 +223,18 @@ def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=
     source = pairs(sample["r1"], sample.get("r2"))
     if max_pairs:
         source = itertools.islice(source, max_pairs)
-    connection = sqlite3.connect(out / "fragments.sqlite3")
+    # Build the database on local scratch when given: tens of millions of random primary-key
+    # inserts are I/O bound on shared filesystems (GPFS/NFS/Lustre). It is copied to `out` at the end.
+    scratch = scratch or os.environ.get("INDEL_TOOLKIT_SCRATCH") or None
+    work = Path(tempfile.mkdtemp(prefix="indel_toolkit_", dir=scratch)) if scratch else out
+    connection = sqlite3.connect(work / "fragments.sqlite3")
     connection.execute("CREATE TABLE fragments (signature TEXT PRIMARY KEY, n INTEGER NOT NULL)")
     connection.execute("PRAGMA journal_mode=WAL")
+    # The database is rebuilt from the FASTQs after any crash, so skip per-commit fsyncs
+    # and keep up to ~2 GB of B-tree pages in memory.
+    connection.execute("PRAGMA synchronous=OFF")
+    connection.execute("PRAGMA cache_size=-2000000")
+    connection.execute("PRAGMA temp_store=MEMORY")
     executor = None
     try:
         if workers == 1:
@@ -287,3 +299,6 @@ def run(manifest_path, sample_id, output, workers=1, batch_size=1000, max_pairs=
         if executor:
             executor.shutdown(wait=True, cancel_futures=True)
         connection.close()
+        if work != out:
+            shutil.move(str(work / "fragments.sqlite3"), out / "fragments.sqlite3")
+            shutil.rmtree(work, ignore_errors=True)

@@ -2,8 +2,8 @@
 #SBATCH --job-name=indel-alleles
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=5
-#SBATCH --mem=8G
-#SBATCH --time=24:00:00
+#SBATCH --mem=64G
+#SBATCH --time=72:00:00
 #SBATCH --output=indel-alleles-%j.log
 
 set -euo pipefail
@@ -21,6 +21,9 @@ if [[ $# -eq 0 ]]; then
     exit 2
 fi
 case "$MODE" in audit|call|insertions|deletions) ;; *) printf 'Invalid MODE\n' >&2; exit 2;; esac
+# Keep the working SQLite database on node-local disk; shared filesystems such as GPFS
+# make its per-batch inserts I/O bound. It is moved into the output directory at the end.
+export INDEL_TOOLKIT_SCRATCH="${INDEL_TOOLKIT_SCRATCH:-${TMPDIR:-/tmp}}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 CPUS=${SLURM_CPUS_PER_TASK:-5}
 WORKERS=$((CPUS > 1 ? CPUS - 1 : 1))
